@@ -67,7 +67,10 @@ impl ExtraTabsState {
                             f.is_damaged()
                                 && matches!(
                                     f.file.category,
-                                    FileCategory::Photo | FileCategory::Video
+                                    FileCategory::Photo
+                                        | FileCategory::Video
+                                        | FileCategory::Encrypted
+                                        | FileCategory::Archive
                                 )
                         })
                         .collect();
@@ -149,7 +152,10 @@ pub fn render_files_tab(
                         state.selected_files[i] = fh.is_damaged()
                             && matches!(
                                 fh.file.category,
-                                FileCategory::Photo | FileCategory::Video
+                                FileCategory::Photo
+                                    | FileCategory::Video
+                                    | FileCategory::Encrypted
+                                    | FileCategory::Archive
                             );
                     }
                 }
@@ -258,7 +264,13 @@ pub fn render_files_tab(
             for (i, fh) in rep.files.iter().enumerate() {
                 let show = match state.filter_mode {
                     0 => fh.is_damaged(),
-                    1 => matches!(fh.file.category, FileCategory::Photo | FileCategory::Video),
+                    1 => matches!(
+                        fh.file.category,
+                        FileCategory::Photo
+                            | FileCategory::Video
+                            | FileCategory::Encrypted
+                            | FileCategory::Archive
+                    ),
                     _ => true,
                 };
                 if !show || (!q.is_empty() && !fh.file.path.to_ascii_lowercase().contains(&q)) {

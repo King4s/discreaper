@@ -60,6 +60,8 @@ pub fn write_html_report(
             let cat = match fh.file.category {
                 crate::fs_probe::FileCategory::Photo => "FOTO",
                 crate::fs_probe::FileCategory::Video => "VID",
+                crate::fs_probe::FileCategory::Encrypted => "KRYP",
+                crate::fs_probe::FileCategory::Archive => "ARK",
                 crate::fs_probe::FileCategory::Audio => "MUS",
                 crate::fs_probe::FileCategory::Other => "FIL",
             };
@@ -125,6 +127,8 @@ pub fn write_html_report(
   <button onclick="filt('DMG')">Beskadigede</button>
   <button onclick="filt('FOTO')">Foto</button>
   <button onclick="filt('VID')">Video</button>
+  <button onclick="filt('KRYP')">Kryp</button>
+  <button onclick="filt('ARK')">Arkiv</button>
   <button onclick="filt('MUS')">Musik</button>
   <input id="q" placeholder="Søg filnavn..." oninput="applyFilter()">
 </div>

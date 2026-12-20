@@ -1,6 +1,8 @@
+pub mod entropy;
 pub mod iso9660;
 pub mod udf;
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -88,6 +90,8 @@ pub enum FileCategory {
     Photo,
     Video,
     Audio,
+    Archive,
+    Encrypted,
     Other,
 }
 
@@ -97,6 +101,8 @@ impl FileCategory {
             Self::Photo => "FOTO",
             Self::Video => "VID ",
             Self::Audio => "MUS ",
+            Self::Archive => "ARK ",
+            Self::Encrypted => "KRYP",
             Self::Other => "FIL ",
         }
     }
@@ -121,6 +127,7 @@ impl DiscFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentVerdict {
     DumpMedia,
+    EncryptedOrArchive,
     SkipMusic,
     OtherData,
     Unknown,
@@ -130,8 +137,9 @@ impl ContentVerdict {
     pub fn label(self) -> &'static str {
         match self {
             Self::DumpMedia => "DUMP (billeder/video fundet)",
+            Self::EncryptedOrArchive => "DUMP (krypteret data / arkiver fundet!)",
             Self::SkipMusic => "SPRING OVER (kun musik)",
-            Self::OtherData => "SPRING OVER (ingen billeder/video)",
+            Self::OtherData => "SPRING OVER (ingen billeder/video/krypto)",
             Self::Unknown => "UKENDT (filsystem kunne ikke læses)",
         }
     }
@@ -149,7 +157,11 @@ pub struct ContentScan {
     pub photo_count: usize,
     pub video_count: usize,
     pub audio_count: usize,
+    pub archive_count: usize,
+    pub encrypted_count: usize,
     pub other_count: usize,
+    pub crypto_hits: Vec<String>,
+    pub top_extensions: Vec<(String, usize)>,
     pub scan_errors: usize,
     pub verdict: ContentVerdict,
     pub verdict_reason: String,
@@ -196,6 +208,21 @@ pub fn classify_path(path: &str) -> FileCategory {
     ) {
         return FileCategory::Audio;
     }
+    if matches!(
+        ext,
+        "tc" | "hc" | "gpg" | "pgp" | "asc" | "axx" | "aes" | "enc" | "crypt" | "crypted"
+            | "locked" | "kdb" | "kdbx" | "age" | "pfx" | "p12" | "pgd" | "bc" | "nc" | "cpt"
+            | "safe" | "vault"
+    ) {
+        return FileCategory::Encrypted;
+    }
+    if matches!(
+        ext,
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "cab" | "ace" | "arj"
+            | "iso" | "nrg" | "mdf" | "dmg" | "vhd" | "vhdx"
+    ) {
+        return FileCategory::Archive;
+    }
     FileCategory::Other
 }
 
@@ -240,6 +267,15 @@ pub fn scan_content<R: SectorReader>(
         (Some(iso), None) => iso,
         (None, Some(udf)) => udf,
         (None, None) => {
+            if let Some(hint) = entropy::inspect_raw_encrypted_disc(reader) {
+                return ContentScan {
+                    filesystem: "Rå/ukendt (mulig kryptering)".into(),
+                    crypto_hits: vec![hint.label()],
+                    verdict: ContentVerdict::EncryptedOrArchive,
+                    verdict_reason: format!("Mulig krypteret rå-disk: {}", hint.label()),
+                    ..Default::default()
+                };
+            }
             return ContentScan {
                 filesystem: "Ukendt/ulæseligt".into(),
                 verdict: ContentVerdict::Unknown,
@@ -249,6 +285,7 @@ pub fn scan_content<R: SectorReader>(
         }
     };
 
+    entropy::inspect_suspicious_files(reader, &mut scan);
     finalize_scan(&mut scan);
     scan
 }
@@ -257,12 +294,24 @@ pub(crate) fn finalize_scan(scan: &mut ContentScan) {
     scan.photo_count = 0;
     scan.video_count = 0;
     scan.audio_count = 0;
+    scan.archive_count = 0;
+    scan.encrypted_count = 0;
     scan.other_count = 0;
     scan.is_dvd_video = false;
     scan.is_vcd_svcd = false;
 
+    let mut ext_counts: HashMap<String, usize> = HashMap::new();
+
     for f in &scan.files {
         let lower = f.path.to_ascii_lowercase();
+        let ext = lower
+            .rsplit('.')
+            .next()
+            .filter(|e| *e != lower && !e.contains('/') && !e.contains('\\') && e.len() <= 8)
+            .map(|e| format!(".{e}"))
+            .unwrap_or_else(|| "(ingen)".into());
+        *ext_counts.entry(ext).or_insert(0) += 1;
+
         if lower.starts_with("video_ts/") || lower.contains("/video_ts/") {
             scan.is_dvd_video = true;
         }
@@ -277,9 +326,16 @@ pub(crate) fn finalize_scan(scan: &mut ContentScan) {
             FileCategory::Photo => scan.photo_count += 1,
             FileCategory::Video => scan.video_count += 1,
             FileCategory::Audio => scan.audio_count += 1,
+            FileCategory::Archive => scan.archive_count += 1,
+            FileCategory::Encrypted => scan.encrypted_count += 1,
             FileCategory::Other => scan.other_count += 1,
         }
     }
+
+    let mut top: Vec<(String, usize)> = ext_counts.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    top.truncate(8);
+    scan.top_extensions = top;
 
     if scan.is_dvd_video {
         scan.verdict = ContentVerdict::DumpMedia;
@@ -295,20 +351,33 @@ pub(crate) fn finalize_scan(scan: &mut ContentScan) {
         );
     } else if scan.photo_count > 0 || scan.video_count > 0 {
         scan.verdict = ContentVerdict::DumpMedia;
+        let extra = if scan.encrypted_count > 0 || scan.archive_count > 0 {
+            format!(" + {} kryp, {} arkiver", scan.encrypted_count, scan.archive_count)
+        } else {
+            String::new()
+        };
         scan.verdict_reason = format!(
-            "{} billeder, {} videoer ({} musik, {} andet)",
+            "{} billeder, {} videoer{extra} ({} musik, {} andet)",
             scan.photo_count, scan.video_count, scan.audio_count, scan.other_count
+        );
+    } else if scan.encrypted_count > 0 || scan.archive_count > 0 || !scan.crypto_hits.is_empty() {
+        scan.verdict = ContentVerdict::EncryptedOrArchive;
+        scan.verdict_reason = format!(
+            "Mulige skjulte/krypterede billeder ({} kryp, {} arkiver, {} fund) — SPRING IKKE OVER!",
+            scan.encrypted_count,
+            scan.archive_count,
+            scan.crypto_hits.len()
         );
     } else if scan.audio_count > 0 {
         scan.verdict = ContentVerdict::SkipMusic;
         scan.verdict_reason = format!(
-            "Kun musik ({} lydfiler, 0 billeder/video)",
+            "Kun musik ({} lydfiler, 0 billeder/video/krypto)",
             scan.audio_count
         );
     } else if scan.other_count > 0 {
         scan.verdict = ContentVerdict::OtherData;
         scan.verdict_reason = format!(
-            "Ingen billeder/video ({} andre filer)",
+            "Ingen billeder/video/krypto ({} andre filer)",
             scan.other_count
         );
     } else {

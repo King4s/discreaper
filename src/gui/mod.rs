@@ -380,14 +380,27 @@ impl DiscReaperApp {
                     cols[1].label(format!("Filsystem:  {}", pr.scan.filesystem));
                     cols[1].label(format!("Disknavn:   {}", pr.scan.volume_label));
                     cols[1].label(format!(
-                        "Indhold:    {} foto | {} video | {} musik | {} andet",
+                        "Indhold:    {} foto | {} video | {} kryp | {} ark | {} mus | {} andet",
                         pr.scan.photo_count,
                         pr.scan.video_count,
+                        pr.scan.encrypted_count,
+                        pr.scan.archive_count,
                         pr.scan.audio_count,
                         pr.scan.other_count
                     ));
+                    if !pr.scan.top_extensions.is_empty() {
+                        let exts: Vec<String> = pr
+                            .scan
+                            .top_extensions
+                            .iter()
+                            .take(6)
+                            .map(|(e, c)| format!("{e}({c})"))
+                            .collect();
+                        cols[1].label(format!("Filtyper:   {}", exts.join(" ")));
+                    }
                     let vc = match pr.scan.verdict {
                         ContentVerdict::DumpMedia => p.good,
+                        ContentVerdict::EncryptedOrArchive => p.accent,
                         ContentVerdict::SkipMusic => p.warn,
                         _ => p.muted,
                     };
@@ -395,6 +408,9 @@ impl DiscReaperApp {
                         vc,
                         egui::RichText::new(format!("DOM: {}", pr.scan.verdict.label())).strong(),
                     );
+                    for hit in pr.scan.crypto_hits.iter().take(2) {
+                        cols[1].colored_label(p.warn, format!("! {hit}"));
+                    }
                     cols[1].label(format!("Session LBA: {}", pr.session_start));
                 });
             }

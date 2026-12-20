@@ -66,7 +66,13 @@ pub fn extract_files(
 
     for fh in &report.files {
         if opts.only_photo_video
-            && !matches!(fh.file.category, FileCategory::Photo | FileCategory::Video)
+            && !matches!(
+                fh.file.category,
+                FileCategory::Photo
+                    | FileCategory::Video
+                    | FileCategory::Encrypted
+                    | FileCategory::Archive
+            )
         {
             summary.skipped_count += 1;
             continue;

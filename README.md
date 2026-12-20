@@ -15,7 +15,9 @@ Vælg mellem 3 autentiske temaer i toppen: **`CRT GREEN`**, **`AMBER`** og **`WI
 
 - **Rå Windows SPTI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`)** med 4096-byte page-aligned DMA-buffer og automatisk USB-reset/reopen.
 - **Media ID / ATIP / ADIP diagnose** (`probe`): Aflæser CD-R ATIP eller DVD±R MID og viser producent samt *disc-rot*-risiko.
-- **Smart rå indholds-scanner** (`probe` / `--only-photo-video`): Audio-CD (TOC), ISO 9660 + Joliet (multisession) og UDF med billeder/video/musik-optælling og fingerprint.
+- **Smart rå indholds-scanner + krypto/entropi-detektion** (`probe` / `probe --list-files` / `--only-photo-video`):
+  - Audio-CD (TOC), ISO 9660 + Joliet (multisession) og UDF med billeder/video/krypteret/arkiver/musik-optælling, **top filtyper** og SHA-256 fingerprint.
+  - Genkender krypterede arkiver og containere (**krypteret ZIP, RAR, 7z, GPG/PGP, AxCrypt, KeePass, LUKS, BitLocker, OpenSSL `Salted__`**) samt **Shannon-entropi (`≥ 7.85 bits/byte`)** på både de 8 største ikke-mediefiler og rå headerløse diske (TrueCrypt/VeraCrypt) — så krypterede billeder **aldrig** springes over!
 - **5-faset motor + per-sektor fart-sweep + termisk beskyttelse**:
   - `Copy` → `Trim` → `Scrape` → `Hammer` (+ valgfri `Raw Salvage`).
   - Sweeper **`4x → 2x → 8x → 1x → 16x → MAX`** hen over *samme sektor* via `SET CD SPEED (0xBB)` + `SET STREAMING (0xB6)`.

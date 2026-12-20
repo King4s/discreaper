@@ -57,6 +57,9 @@ enum Commands {
         /// Spring hurtig ISO/UDF indholds-scanning over
         #[arg(long)]
         no_scan: bool,
+        /// Vis fil-liste (op til 100 filer) direkte uden at mounte
+        #[arg(long)]
+        list_files: bool,
     },
 
     /// Dump en CD/DVD med multi-fase redningsmotor, mapfile-resume og live TUI
@@ -276,7 +279,8 @@ fn main() -> Result<()> {
             drive,
             sectors,
             no_scan,
-        } => cmd_probe(drive, sectors, no_scan),
+            list_files,
+        } => cmd_probe(drive, sectors, no_scan, list_files),
         Commands::Dump {
             drive,
             output,

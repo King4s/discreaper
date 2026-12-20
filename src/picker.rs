@@ -43,7 +43,7 @@ impl PickerFilter {
     fn label(self) -> &'static str {
         match self {
             Self::Damaged => "Beskadigede",
-            Self::MediaOnly => "Billeder & Video",
+            Self::MediaOnly => "Foto/Video/Kryp",
             Self::All => "Alle",
         }
     }
@@ -78,10 +78,16 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
 
     let (mut terminal, _guard) = TerminalGuard::enter()?;
     let mut selected = vec![false; report.files.len()];
-    // Pre-select damaged photos & videos by default for convenience.
+    // Pre-select damaged photos, videos & encrypted/archive files by default.
     for (i, fh) in report.files.iter().enumerate() {
         if fh.is_damaged()
-            && matches!(fh.file.category, FileCategory::Photo | FileCategory::Video)
+            && matches!(
+                fh.file.category,
+                FileCategory::Photo
+                    | FileCategory::Video
+                    | FileCategory::Encrypted
+                    | FileCategory::Archive
+            )
         {
             selected[i] = true;
         }
@@ -156,7 +162,10 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                             fh.is_damaged()
                                 && matches!(
                                     fh.file.category,
-                                    FileCategory::Photo | FileCategory::Video
+                                    FileCategory::Photo
+                                        | FileCategory::Video
+                                        | FileCategory::Encrypted
+                                        | FileCategory::Archive
                                 )
                                 && !selected[i]
                         });
@@ -164,16 +173,19 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                             if fh.is_damaged()
                                 && matches!(
                                     fh.file.category,
-                                    FileCategory::Photo | FileCategory::Video
+                                    FileCategory::Photo
+                                        | FileCategory::Video
+                                        | FileCategory::Encrypted
+                                        | FileCategory::Archive
                                 )
                             {
                                 selected[i] = any_unselected;
                             }
                         }
                         status_msg = if any_unselected {
-                            "Markerede alle beskadigede billeder og videoer.".into()
+                            "Markerede alle beskadigede billeder, videoer og krypterede filer.".into()
                         } else {
-                            "Fjernede markering på billeder og videoer.".into()
+                            "Fjernede markering på billeder, videoer og krypterede filer.".into()
                         };
                     }
                     KeyCode::Char('a' | 'A') => {
@@ -261,7 +273,13 @@ fn visible_indices(report: &DamageReport, filter: PickerFilter) -> Vec<usize> {
         .filter(|(_, fh)| match filter {
             PickerFilter::Damaged => fh.is_damaged(),
             PickerFilter::MediaOnly => {
-                matches!(fh.file.category, FileCategory::Photo | FileCategory::Video)
+                matches!(
+                    fh.file.category,
+                    FileCategory::Photo
+                        | FileCategory::Video
+                        | FileCategory::Encrypted
+                        | FileCategory::Archive
+                )
             }
             PickerFilter::All => true,
         })
@@ -334,7 +352,8 @@ fn draw_picker(
             let mark = if selected[idx] { "[x]" } else { "[ ]" };
             let color = if fh.is_damaged() {
                 match fh.file.category {
-                    FileCategory::Photo | FileCategory::Video => Color::Red,
+                    FileCategory::Encrypted => Color::Magenta,
+                    FileCategory::Photo | FileCategory::Video | FileCategory::Archive => Color::Red,
                     _ => Color::Yellow,
                 }
             } else {

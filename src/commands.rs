@@ -77,7 +77,7 @@ pub fn run_engine_ui(
     Ok(())
 }
 
-pub fn cmd_probe(drive: String, sectors: Option<u64>, no_scan: bool) -> Result<()> {
+pub fn cmd_probe(drive: String, sectors: Option<u64>, no_scan: bool, list_files: bool) -> Result<()> {
     let dev = normalize_drive_path(&drive)?;
     let transport = SptiTransport::open(&dev).map_err(format_open_error)?;
     let mut mmc = MmcDrive::new(transport);
@@ -92,6 +92,9 @@ pub fn cmd_probe(drive: String, sectors: Option<u64>, no_scan: bool) -> Result<(
         let scan = scan_content(&mut reader, ses, &info.tracks, 256);
         let fp = compute_disc_fingerprint(&info, &mut reader, ses);
         cli_output::print_content_scan(&scan, &fp);
+        if list_files {
+            cli_output::print_file_list(&scan);
+        }
     }
     Ok(())
 }
@@ -143,7 +146,10 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     };
 
     if a.only_photo_video
-        && matches!(scan.verdict, ContentVerdict::SkipMusic | ContentVerdict::OtherData)
+        && matches!(
+            scan.verdict,
+            ContentVerdict::SkipMusic | ContentVerdict::OtherData
+        )
     {
         cli_output::print_content_scan(&scan, &fingerprint);
         println!("Springer dump over pga. --only-photo-video.");

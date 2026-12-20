@@ -112,14 +112,49 @@ pub fn print_content_scan(scan: &ContentScan, fingerprint: &str) {
         println!("Udgiver/App: {pub_app}");
     }
     println!(
-        "Indhold:     {} billeder | {} videoer | {} musik | {} andet",
-        scan.photo_count, scan.video_count, scan.audio_count, scan.other_count
+        "Indhold:     {} billeder | {} videoer | {} kryp | {} arkiver | {} musik | {} andet",
+        scan.photo_count,
+        scan.video_count,
+        scan.encrypted_count,
+        scan.archive_count,
+        scan.audio_count,
+        scan.other_count
     );
+    if !scan.top_extensions.is_empty() {
+        let exts: Vec<String> = scan
+            .top_extensions
+            .iter()
+            .map(|(ext, cnt)| format!("{ext}({cnt})"))
+            .collect();
+        println!("Top filtyper: {}", exts.join(", "));
+    }
+    if !scan.crypto_hits.is_empty() {
+        println!("Krypto/Entropi-fund:");
+        for hit in &scan.crypto_hits {
+            println!("  ! {hit}");
+        }
+    }
     if scan.scan_errors > 0 {
         println!("Scan-fejl:   {} ulæselige mappe-sektorer", scan.scan_errors);
     }
     println!("Fingerprint: {fingerprint}");
     println!("ANBEFALING:  {} — {}", scan.verdict.label(), scan.verdict_reason);
+}
+
+/// Prints up to 100 discovered files directly from the raw ISO/UDF scan without mounting.
+pub fn print_file_list(scan: &ContentScan) {
+    if scan.files.is_empty() {
+        println!("\n(Ingen filer aflæst.)");
+        return;
+    }
+    println!("\nFiler på skiven ({}):", scan.files.len());
+    for f in scan.files.iter().take(100) {
+        let kb = f.size_bytes.div_ceil(1024);
+        println!("  [{}] {:>9} KiB  {}", f.category.tag(), kb, f.path);
+    }
+    if scan.files.len() > 100 {
+        println!("  ... og {} flere filer", scan.files.len() - 100);
+    }
 }
 
 /// Prints scrolling single-line progress updates when `--no-tui` is used.

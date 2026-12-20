@@ -33,13 +33,20 @@ pub struct DamageReport {
     pub files: Vec<FileHealth>,
     pub damaged_photos: usize,
     pub damaged_videos: usize,
+    pub damaged_encrypted: usize,
+    pub damaged_archives: usize,
     pub damaged_audio: usize,
     pub damaged_other: usize,
 }
 
 impl DamageReport {
     pub fn damaged_count(&self) -> usize {
-        self.damaged_photos + self.damaged_videos + self.damaged_audio + self.damaged_other
+        self.damaged_photos
+            + self.damaged_videos
+            + self.damaged_encrypted
+            + self.damaged_archives
+            + self.damaged_audio
+            + self.damaged_other
     }
 }
 
@@ -48,6 +55,8 @@ pub fn evaluate_damage(scan: ContentScan, map: &SectorMap) -> DamageReport {
     let mut files = Vec::with_capacity(scan.files.len());
     let mut damaged_photos = 0usize;
     let mut damaged_videos = 0usize;
+    let mut damaged_encrypted = 0usize;
+    let mut damaged_archives = 0usize;
     let mut damaged_audio = 0usize;
     let mut damaged_other = 0usize;
 
@@ -73,6 +82,8 @@ pub fn evaluate_damage(scan: ContentScan, map: &SectorMap) -> DamageReport {
             match f.category {
                 FileCategory::Photo => damaged_photos += 1,
                 FileCategory::Video => damaged_videos += 1,
+                FileCategory::Encrypted => damaged_encrypted += 1,
+                FileCategory::Archive => damaged_archives += 1,
                 FileCategory::Audio => damaged_audio += 1,
                 FileCategory::Other => damaged_other += 1,
             }
@@ -101,6 +112,8 @@ pub fn evaluate_damage(scan: ContentScan, map: &SectorMap) -> DamageReport {
         files,
         damaged_photos,
         damaged_videos,
+        damaged_encrypted,
+        damaged_archives,
         damaged_audio,
         damaged_other,
     }
@@ -110,8 +123,10 @@ fn category_rank(cat: FileCategory) -> u8 {
     match cat {
         FileCategory::Photo => 0,
         FileCategory::Video => 1,
-        FileCategory::Other => 2,
-        FileCategory::Audio => 3,
+        FileCategory::Encrypted => 2,
+        FileCategory::Archive => 3,
+        FileCategory::Other => 4,
+        FileCategory::Audio => 5,
     }
 }
 
@@ -187,15 +202,22 @@ pub fn write_report_file(
             out.push_str(&format!("Dato:        {d}\n"));
         }
         out.push_str(&format!(
-            "Filer:       {} billeder, {} videoer, {} musik, {} andet\n",
+            "Filer:       {} billeder, {} videoer, {} kryp, {} arkiver, {} musik, {} andet\n",
             dmg.scan.photo_count,
             dmg.scan.video_count,
+            dmg.scan.encrypted_count,
+            dmg.scan.archive_count,
             dmg.scan.audio_count,
             dmg.scan.other_count
         ));
         out.push_str(&format!(
-            "Beskadigede: {} billeder, {} videoer, {} musik, {} andet\n",
-            dmg.damaged_photos, dmg.damaged_videos, dmg.damaged_audio, dmg.damaged_other
+            "Beskadigede: {} billeder, {} videoer, {} kryp, {} arkiver, {} musik, {} andet\n",
+            dmg.damaged_photos,
+            dmg.damaged_videos,
+            dmg.damaged_encrypted,
+            dmg.damaged_archives,
+            dmg.damaged_audio,
+            dmg.damaged_other
         ));
         if dmg.damaged_count() > 0 {
             out.push_str("\nRammede filer:\n");
@@ -230,15 +252,22 @@ pub fn print_damage_summary(damage: &DamageReport) {
         damage.scan.filesystem, damage.scan.volume_label
     );
     println!(
-        "Filer i alt:   {} billeder | {} videoer | {} musik | {} andet",
+        "Filer i alt:   {} billeder | {} videoer | {} kryp | {} arkiver | {} musik | {} andet",
         damage.scan.photo_count,
         damage.scan.video_count,
+        damage.scan.encrypted_count,
+        damage.scan.archive_count,
         damage.scan.audio_count,
         damage.scan.other_count
     );
     println!(
-        "Beskadigede:   {} billeder | {} videoer | {} musik | {} andet",
-        damage.damaged_photos, damage.damaged_videos, damage.damaged_audio, damage.damaged_other
+        "Beskadigede:   {} billeder | {} videoer | {} kryp | {} arkiver | {} musik | {} andet",
+        damage.damaged_photos,
+        damage.damaged_videos,
+        damage.damaged_encrypted,
+        damage.damaged_archives,
+        damage.damaged_audio,
+        damage.damaged_other
     );
     let damaged: Vec<&FileHealth> = damage.files.iter().filter(|f| f.is_damaged()).collect();
     if damaged.is_empty() {

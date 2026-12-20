@@ -189,7 +189,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
             true
         } else {
             match scan.verdict {
-                ContentVerdict::DumpMedia => true,
+                ContentVerdict::DumpMedia | ContentVerdict::EncryptedOrArchive => true,
                 ContentVerdict::Unknown => opts.include_unknown,
                 ContentVerdict::SkipMusic | ContentVerdict::OtherData => false,
             }
