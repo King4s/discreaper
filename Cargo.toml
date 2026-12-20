@@ -1,0 +1,24 @@
+[package]
+name = "discreaper"
+version = "0.1.0"
+edition = "2021"
+description = "Hardcore Windows raw SCSI/SPTI direct-read CD/DVD recovery tool with live TUI and ddrescue mapfiles"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+thiserror = "2"
+ratatui = "0.29"
+crossterm = "0.28"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = false
