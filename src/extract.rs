@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 
 use crate::fs_probe::{FileCategory, ImageSectorReader, SectorReader, SECTOR_2048};
 use crate::report::DamageReport;
+use crate::timestamp::{inject_jpeg_exif_if_missing, set_file_timestamps};
 
 #[derive(Debug, Clone)]
 pub struct ExtractOptions {
@@ -118,6 +119,19 @@ pub fn extract_files(
             summary.bytes_written += take as u64;
         }
 
+        drop(dst);
+        if let Some(ts) = fh.file.timestamp.or(report.scan.creation_timestamp) {
+            let ext = dst_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(ext.as_str(), "jpg" | "jpeg") {
+                let _ = inject_jpeg_exif_if_missing(&dst_path, ts, false);
+            }
+            let _ = set_file_timestamps(&dst_path, ts);
+        }
+
         if fh.is_damaged() {
             summary.partial_count += 1;
         } else {
@@ -155,18 +169,21 @@ mod tests {
                     size_bytes: 3000,
                     extents: vec![(2, 2)],
                     category: FileCategory::Photo,
+                    timestamp: None,
                 },
                 DiscFile {
                     path: "DCIM/PARTIAL.JPG".into(),
                     size_bytes: 2500,
                     extents: vec![(5, 2)],
                     category: FileCategory::Photo,
+                    timestamp: None,
                 },
                 DiscFile {
                     path: "MUSIC/SONG.MP3".into(),
                     size_bytes: 1000,
                     extents: vec![(8, 1)],
                     category: FileCategory::Audio,
+                    timestamp: None,
                 },
             ],
             ..Default::default()

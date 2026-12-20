@@ -1,10 +1,12 @@
 use std::collections::{HashSet, VecDeque};
 
 use crate::fs_probe::{classify_path, ContentScan, DiscFile, SectorReader, SECTOR_2048};
+use crate::timestamp::FileTimestamp;
 
 struct VolumeDesc {
     label: String,
     creation_date: Option<String>,
+    creation_timestamp: Option<FileTimestamp>,
     publisher: Option<String>,
     root_lba: u64,
     root_size: u64,
@@ -34,6 +36,7 @@ pub fn scan_iso9660<R: SectorReader>(
         },
         volume_label: vd.label,
         creation_date: vd.creation_date,
+        creation_timestamp: vd.creation_timestamp,
         publisher_or_app: vd.publisher,
         ..Default::default()
     };
@@ -45,7 +48,7 @@ pub fn scan_iso9660<R: SectorReader>(
 
     let mut sectors_read = 0usize;
     let mut sec = [0u8; SECTOR_2048];
-    let mut pending_multi: Option<(String, u64, Vec<(u64, u64)>)> = None;
+    let mut pending_multi: Option<(String, u64, Vec<(u64, u64)>, Option<FileTimestamp>)> = None;
 
     while let Some((dir_path, dir_lba, dir_size)) = queue.pop_front() {
         let dir_sectors = dir_size.div_ceil(SECTOR_2048 as u64).max(1);
@@ -77,13 +80,14 @@ pub fn scan_iso9660<R: SectorReader>(
         }
     }
 
-    if let Some((path, size_bytes, extents)) = pending_multi.take() {
+    if let Some((path, size_bytes, extents, timestamp)) = pending_multi.take() {
         let category = classify_path(&path);
         scan.files.push(DiscFile {
             path,
             size_bytes,
             extents,
             category,
+            timestamp,
         });
     }
 
@@ -123,6 +127,9 @@ fn read_best_volume_desc<R: SectorReader>(reader: &mut R, start_lba: u64) -> Opt
             if j.creation_date.is_none() {
                 j.creation_date = p.creation_date;
             }
+            if j.creation_timestamp.is_none() {
+                j.creation_timestamp = p.creation_timestamp;
+            }
             if j.publisher.is_none() {
                 j.publisher = p.publisher;
             }
@@ -159,6 +166,7 @@ fn parse_vd(sec: &[u8], is_joliet: bool) -> Option<VolumeDesc> {
     };
 
     let creation_date = parse_iso_date(&sec[813..830]);
+    let creation_timestamp = parse_iso_volume_ts(&sec[813..830]);
     let root = &sec[156..190];
     if root[0] < 34 {
         return None;
@@ -168,6 +176,7 @@ fn parse_vd(sec: &[u8], is_joliet: bool) -> Option<VolumeDesc> {
     Some(VolumeDesc {
         label,
         creation_date,
+        creation_timestamp,
         publisher,
         root_lba,
         root_size,
@@ -182,7 +191,7 @@ fn parse_dir_sector(
     visited: &mut HashSet<u64>,
     queue: &mut VecDeque<(String, u64, u64)>,
     files: &mut Vec<DiscFile>,
-    pending_multi: &mut Option<(String, u64, Vec<(u64, u64)>)>,
+    pending_multi: &mut Option<(String, u64, Vec<(u64, u64)>, Option<FileTimestamp>)>,
 ) {
     let mut off = 0usize;
     while off < data.len() {
@@ -196,6 +205,7 @@ fn parse_dir_sector(
         let rec = &data[off..off + len];
         let ext_lba = u32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]) as u64;
         let data_len = u32::from_le_bytes([rec[10], rec[11], rec[12], rec[13]]) as u64;
+        let rec_ts = parse_iso_dir_ts(&rec[18..25]);
         let flags = rec[25];
         let id_len = rec[32] as usize;
         if 33 + id_len <= rec.len() {
@@ -224,24 +234,25 @@ fn parse_dir_sector(
                         }
                     } else if is_multi_more {
                         let entry = pending_multi
-                            .get_or_insert_with(|| (full_path.clone(), 0, Vec::new()));
+                            .get_or_insert_with(|| (full_path.clone(), 0, Vec::new(), rec_ts));
                         if entry.0 != full_path {
-                            let (p, sz, ex) = std::mem::replace(
+                            let (p, sz, ex, ts) = std::mem::replace(
                                 entry,
-                                (full_path, 0, Vec::new()),
+                                (full_path, 0, Vec::new(), rec_ts),
                             );
                             files.push(DiscFile {
                                 category: classify_path(&p),
                                 path: p,
                                 size_bytes: sz,
                                 extents: ex,
+                                timestamp: ts,
                             });
                         }
                         entry.1 += data_len;
                         if sectors > 0 {
                             entry.2.push((ext_lba, sectors));
                         }
-                    } else if let Some((p, mut sz, mut ex)) = pending_multi.take() {
+                    } else if let Some((p, mut sz, mut ex, ts)) = pending_multi.take() {
                         if p == full_path {
                             sz += data_len;
                             if sectors > 0 {
@@ -252,6 +263,7 @@ fn parse_dir_sector(
                                 path: p,
                                 size_bytes: sz,
                                 extents: ex,
+                                timestamp: ts.or(rec_ts),
                             });
                         } else {
                             files.push(DiscFile {
@@ -259,6 +271,7 @@ fn parse_dir_sector(
                                 path: p,
                                 size_bytes: sz,
                                 extents: ex,
+                                timestamp: ts,
                             });
                             let extents = if sectors > 0 {
                                 vec![(ext_lba, sectors)]
@@ -270,6 +283,7 @@ fn parse_dir_sector(
                                 path: full_path,
                                 size_bytes: data_len,
                                 extents,
+                                timestamp: rec_ts,
                             });
                         }
                     } else {
@@ -283,6 +297,7 @@ fn parse_dir_sector(
                             path: full_path,
                             size_bytes: data_len,
                             extents,
+                            timestamp: rec_ts,
                         });
                     }
                 }
@@ -314,6 +329,43 @@ fn parse_iso_date(bytes: &[u8]) -> Option<String> {
         return None;
     }
     Some(format!("{}-{}-{}", &s[0..4], &s[4..6], &s[6..8]))
+}
+
+fn parse_iso_volume_ts(bytes: &[u8]) -> Option<FileTimestamp> {
+    if bytes.len() < 17 {
+        return None;
+    }
+    let s = std::str::from_utf8(&bytes[..16]).ok()?;
+    if !s.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let ts = FileTimestamp {
+        year: s[0..4].parse().ok()?,
+        month: s[4..6].parse().ok()?,
+        day: s[6..8].parse().ok()?,
+        hour: s[8..10].parse().ok()?,
+        minute: s[10..12].parse().ok()?,
+        second: s[12..14].parse().ok()?,
+        tz_offset_mins: (bytes[16] as i8 as i16) * 15,
+    };
+    ts.is_valid().then_some(ts)
+}
+
+fn parse_iso_dir_ts(bytes: &[u8]) -> Option<FileTimestamp> {
+    if bytes.len() < 7 {
+        return None;
+    }
+    let year = 1900u16.saturating_add(bytes[0] as u16);
+    let ts = FileTimestamp {
+        year,
+        month: bytes[1],
+        day: bytes[2],
+        hour: bytes[3],
+        minute: bytes[4],
+        second: bytes[5],
+        tz_offset_mins: (bytes[6] as i8 as i16) * 15,
+    };
+    ts.is_valid().then_some(ts)
 }
 
 fn decode_ascii(bytes: &[u8]) -> String {
@@ -395,6 +447,8 @@ mod tests {
         o += write_dir_rec(&mut disc.sectors[21][o..], 21, 2048, 0x02, &[0x00]);
         o += write_dir_rec(&mut disc.sectors[21][o..], 21, 2048, 0x02, &[0x01]);
         let _ = write_dir_rec(&mut disc.sectors[21][o..], 30, 5000, 0x00, b"IMG_001.JPG;1");
+        // Set ISO 9660 recording date on IMG_001.JPG to 2007-08-15 10:20:30 UTC
+        disc.sectors[21][o + 18..o + 25].copy_from_slice(&[107, 8, 15, 10, 20, 30, 0]);
 
         // LBA 22: VIDEO_TS/VTS_01_1.VOB;1
         let mut o = 0;
@@ -422,5 +476,9 @@ mod tests {
         let jpg = scan.files.iter().find(|f| f.path == "DCIM/IMG_001.JPG").unwrap();
         assert_eq!(jpg.category, FileCategory::Photo);
         assert_eq!(jpg.extents, vec![(30, 3)]);
+        assert_eq!(
+            jpg.timestamp.map(|t| t.to_iso8601_utc()).as_deref(),
+            Some("2007-08-15T10:20:30Z")
+        );
     }
 }

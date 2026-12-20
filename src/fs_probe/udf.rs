@@ -1,6 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use crate::fs_probe::{classify_path, ContentScan, DiscFile, SectorReader, SECTOR_2048};
+use crate::timestamp::FileTimestamp;
 
 #[derive(Debug, Clone, Copy)]
 struct LongAd {
@@ -80,7 +81,7 @@ pub fn scan_udf<R: SectorReader>(reader: &mut R, max_dir_sectors: usize) -> Opti
             break;
         }
         sectors_read += 1;
-        let Ok((is_dir, _size, inline_opt, extents)) = read_file_entry(reader, part_start, icb_lba) else {
+        let Ok((is_dir, _size, _ts, inline_opt, extents)) = read_file_entry(reader, part_start, icb_lba) else {
             scan.scan_errors += 1;
             continue;
         };
@@ -146,7 +147,7 @@ fn read_file_entry<R: SectorReader>(
     reader: &mut R,
     part_start: u64,
     icb_lba: u64,
-) -> Result<(bool, u64, Option<Vec<u8>>, Vec<(u64, u64)>), ()> {
+) -> Result<(bool, u64, Option<FileTimestamp>, Option<Vec<u8>>, Vec<(u64, u64)>), ()> {
     let mut sec = [0u8; SECTOR_2048];
     reader.read_sector_2048(icb_lba, &mut sec).map_err(|_| ())?;
     let tid = tag_id(&sec);
@@ -159,6 +160,8 @@ fn read_file_entry<R: SectorReader>(
     let icb_flags = u16::from_le_bytes([sec[34], sec[35]]);
     let alloc_type = icb_flags & 0x07;
     let info_len = u64::from_le_bytes(sec[56..64].try_into().unwrap_or([0; 8]));
+    let mod_ts_off = if tid == 261 { 120 } else { 124 };
+    let mod_ts = parse_udf_ts(&sec[mod_ts_off..mod_ts_off + 12]);
 
     let (ea_off, ad_len_off) = if tid == 261 { (168, 172) } else { (208, 212) };
     let ea_len = u32::from_le_bytes(sec[ea_off..ea_off + 4].try_into().unwrap_or([0; 4])) as usize;
@@ -182,7 +185,7 @@ fn read_file_entry<R: SectorReader>(
                     exts.push((part_start + lbn, (byte_len as u64).div_ceil(SECTOR_2048 as u64)));
                 }
             }
-            Ok((is_dir, info_len, None, exts))
+            Ok((is_dir, info_len, mod_ts, None, exts))
         }
         // Long Allocation Descriptors (16 bytes each)
         1 => {
@@ -197,11 +200,11 @@ fn read_file_entry<R: SectorReader>(
                     ));
                 }
             }
-            Ok((is_dir, info_len, None, exts))
+            Ok((is_dir, info_len, mod_ts, None, exts))
         }
         // Embedded / inline data
-        3 => Ok((is_dir, info_len, Some(ad.to_vec()), Vec::new())),
-        _ => Ok((is_dir, info_len, None, Vec::new())),
+        3 => Ok((is_dir, info_len, mod_ts, Some(ad.to_vec()), Vec::new())),
+        _ => Ok((is_dir, info_len, mod_ts, None, Vec::new())),
     }
 }
 
@@ -245,7 +248,7 @@ fn parse_fids<R: SectorReader>(
                     if visited.insert(target_lba) {
                         queue.push_back((full_path, target_lba));
                     }
-                } else if let Ok((_, size_bytes, _, extents)) =
+                } else if let Ok((_, size_bytes, timestamp, _, extents)) =
                     read_file_entry(reader, part_start, target_lba)
                 {
                     let category = classify_path(&full_path);
@@ -254,6 +257,7 @@ fn parse_fids<R: SectorReader>(
                         size_bytes,
                         extents,
                         category,
+                        timestamp,
                     });
                 } else {
                     scan.scan_errors += 1;
@@ -262,6 +266,32 @@ fn parse_fids<R: SectorReader>(
         }
         off += total;
     }
+}
+
+fn parse_udf_ts(buf: &[u8]) -> Option<FileTimestamp> {
+    if buf.len() < 12 {
+        return None;
+    }
+    let type_and_tz = u16::from_le_bytes([buf[0], buf[1]]);
+    let raw_tz = (type_and_tz & 0x0FFF) as i16;
+    let tz_mins = if raw_tz == -2047 || raw_tz == 0x0801 {
+        0
+    } else if (raw_tz & 0x0800) != 0 {
+        raw_tz - 0x1000
+    } else {
+        raw_tz
+    };
+    let year = u16::from_le_bytes([buf[2], buf[3]]);
+    let ts = FileTimestamp {
+        year,
+        month: buf[4],
+        day: buf[5],
+        hour: buf[6],
+        minute: buf[7],
+        second: buf[8],
+        tz_offset_mins: tz_mins.clamp(-840, 840),
+    };
+    ts.is_valid().then_some(ts)
 }
 
 fn tag_id(buf: &[u8]) -> u16 {

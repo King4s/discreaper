@@ -589,10 +589,16 @@ pub fn cmd_to_mp4(
     preset: crate::dvd_convert::VideoPreset,
     crf: u8,
     include_menus: bool,
+    date_override: Option<String>,
 ) -> Result<()> {
     use crate::dvd_convert::{check_ffmpeg, convert_title_set, discover_titles};
+    use crate::timestamp::FileTimestamp;
     let ver = check_ffmpeg()?;
     println!("Bruger {ver}");
+    let override_ts = match date_override {
+        Some(raw) => Some(FileTimestamp::parse_user_date(&raw)?),
+        None => None,
+    };
     let (label, titles) = discover_titles(&input, include_menus)?;
     if titles.is_empty() {
         println!("Ingen DVD-Video/VOB/VCD-titler fundet i {}.", input.display());
@@ -605,8 +611,10 @@ pub fn cmd_to_mp4(
     for (i, t) in titles.iter().enumerate() {
         let out_file = output_dir.join(format!("{label}_{}.{}", t.id, preset.ext()));
         let mb = t.total_bytes as f64 / (1024.0 * 1024.0);
+        let eff = override_ts.or(t.timestamp);
+        let dt_lbl = eff.map(|d| d.to_date_str()).unwrap_or_else(|| "ingen dato".into());
         println!(
-            "\n[{}/{}] {} ({mb:.1} MiB, {} dele) → {}",
+            "\n[{}/{}] {} ({mb:.1} MiB, {} dele, dato: {dt_lbl}) → {}",
             i + 1,
             titles.len(),
             t.display_name,
@@ -614,7 +622,7 @@ pub fn cmd_to_mp4(
             out_file.display()
         );
         let mut last_pct = 0u64;
-        convert_title_set(iso_opt, t, &out_file, preset, crf, |fed, tot| {
+        convert_title_set(iso_opt, t, &out_file, preset, crf, override_ts, |fed, tot| {
             let pct = ((fed as f64 / tot.max(1) as f64) * 100.0) as u64;
             if pct >= last_pct + 10 || pct == 100 {
                 last_pct = pct;
@@ -626,5 +634,25 @@ pub fn cmd_to_mp4(
     }
     crate::sys_win::play_retro_beep(true);
     println!("\nFærdig! Alle Cloud-klare videoer ligger i {}", output_dir.display());
+    Ok(())
+}
+
+pub fn cmd_set_date(path: PathBuf, date: String, overwrite_exif: bool) -> Result<()> {
+    let ts = crate::timestamp::FileTimestamp::parse_user_date(&date)?;
+    println!(
+        "Datomærker {} til {} (UTC: {})...",
+        path.display(),
+        ts.to_date_str(),
+        ts.to_iso8601_utc()
+    );
+    let sum = crate::timestamp::stamp_path_dates(&path, ts, overwrite_exif)?;
+    println!(
+        "✓ Færdig! {} videoer mærket (creation_time), {} JPG fik EXIF, {} filer opdateret.",
+        sum.videos_stamped, sum.jpegs_exif_added, sum.files_touched
+    );
+    for err in &sum.errors {
+        eprintln!("  ! {err}");
+    }
+    crate::sys_win::play_retro_beep(sum.errors.is_empty());
     Ok(())
 }

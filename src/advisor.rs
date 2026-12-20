@@ -235,6 +235,7 @@ mod tests {
                 size_bytes: 2048,
                 extents: vec![(10, 1)],
                 category: FileCategory::Photo,
+                timestamp: None,
             }],
             photo_count: 1,
             ..Default::default()
@@ -256,6 +257,7 @@ mod tests {
                 size_bytes: 4096,
                 extents: vec![(20, 2)],
                 category: FileCategory::Photo,
+                timestamp: None,
             }],
             photo_count: 1,
             ..Default::default()
@@ -277,6 +279,7 @@ mod tests {
                 size_bytes: 4096,
                 extents: vec![(10, 2)],
                 category: FileCategory::Photo,
+                timestamp: None,
             }],
             photo_count: 1,
             ..Default::default()
@@ -307,6 +310,7 @@ mod tests {
                 size_bytes: 4096,
                 extents: vec![(10, 2)],
                 category: FileCategory::Video,
+                timestamp: None,
             }],
             video_count: 1,
             ..Default::default()

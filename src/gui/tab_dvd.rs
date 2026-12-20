@@ -10,10 +10,12 @@ use crate::dvd_convert::{
 use crate::gui::theme::{retro_frame, retro_progress_bar, Palette};
 use crate::report::open_in_explorer;
 use crate::sys_win::play_retro_beep;
+use crate::timestamp::{stamp_path_dates, FileTimestamp};
 
 pub struct DvdTabState {
     pub input_path: String,
     pub output_dir: String,
+    pub date_override: String,
     pub include_menus: bool,
     pub preset: VideoPreset,
     pub crf: u8,
@@ -24,6 +26,12 @@ pub struct DvdTabState {
     pub busy: Arc<Mutex<bool>>,
     pub progress_pct: Arc<Mutex<f64>>,
     pub status: Arc<Mutex<String>>,
+
+    // Existing folder/file date stamper
+    pub stamp_target: String,
+    pub stamp_date: String,
+    pub stamp_overwrite_exif: bool,
+    pub stamp_status: Arc<Mutex<String>>,
 }
 
 impl DvdTabState {
@@ -32,6 +40,7 @@ impl DvdTabState {
         Self {
             input_path: String::new(),
             output_dir: default_out,
+            date_override: String::new(),
             include_menus: false,
             preset: VideoPreset::CloudMp4,
             crf: 18,
@@ -42,6 +51,10 @@ impl DvdTabState {
             busy: Arc::new(Mutex::new(false)),
             progress_pct: Arc::new(Mutex::new(0.0)),
             status: Arc::new(Mutex::new("Vælg en DVD ISO/BIN eller VIDEO_TS-mappe.".into())),
+            stamp_target: String::new(),
+            stamp_date: String::new(),
+            stamp_overwrite_exif: false,
+            stamp_status: Arc::new(Mutex::new("Klar (fx D:\\Restore og dato 2009-08-10).".into())),
         }
     }
 
@@ -145,6 +158,14 @@ pub fn render_dvd_tab(
                 state.scan_input(PathBuf::from(&state.input_path));
             }
         });
+        ui.horizontal(|ui| {
+            ui.label("Dato (valgfri):");
+            ui.add(
+                egui::TextEdit::singleline(&mut state.date_override)
+                    .hint_text("ÅÅÅÅ-MM-DD (blank = brug skivedato)")
+                    .desired_width(240.0),
+            );
+        });
 
         let pct = state.progress_pct.lock().map(|g| *g).unwrap_or(0.0);
         let status_text = state.status.lock().map(|g| g.clone()).unwrap_or_default();
@@ -180,6 +201,19 @@ pub fn render_dvd_tab(
             let label = state.disc_label.clone();
             let preset = state.preset;
             let crf = state.crf;
+            let override_date = if state.date_override.trim().is_empty() {
+                None
+            } else {
+                match FileTimestamp::parse_user_date(&state.date_override) {
+                    Ok(ts) => Some(ts),
+                    Err(e) => {
+                        if let Ok(mut s) = state.status.lock() {
+                            *s = format!("Dato-fejl: {e}");
+                        }
+                        return;
+                    }
+                }
+            };
             let busy = state.busy.clone();
             let prog = state.progress_pct.clone();
             let stat = state.status.clone();
@@ -203,6 +237,7 @@ pub fn render_dvd_tab(
                         &out_file,
                         preset,
                         crf,
+                        override_date,
                         |fed, tot| {
                             let local = (fed as f64 / tot.max(1) as f64).clamp(0.0, 1.0);
                             let overall = ((idx as f64 + local) / total_jobs.max(1) as f64) * 100.0;
@@ -247,9 +282,13 @@ pub fn render_dvd_tab(
             ui.label("Ingen titler indlæst endnu. Vælg en DVD-Video ISO eller VIDEO_TS-mappe.");
             return;
         }
-        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
             for (i, t) in state.titles.iter().enumerate() {
                 let mb = t.total_bytes as f64 / (1024.0 * 1024.0);
+                let dt = t
+                    .timestamp
+                    .map(|ts| ts.to_date_str())
+                    .unwrap_or_else(|| "ukendt dato".into());
                 ui.horizontal(|ui| {
                     if let Some(sel) = state.selected.get_mut(i) {
                         ui.checkbox(sel, "");
@@ -257,12 +296,81 @@ pub fn render_dvd_tab(
                     ui.colored_label(
                         p.good,
                         format!(
-                            "{:<14}  {:>7.1} MiB  ({} dele)  {}",
+                            "{:<14}  {:>7.1} MiB  ({} dele)  [{dt}]  {}",
                             t.id, mb, t.part_count, t.display_name
                         ),
                     );
                 });
             }
         });
+    });
+
+    ui.add_space(6.0);
+    retro_frame(p).show(ui, |ui| {
+        ui.heading("DATOMÆRK EKSISTERENDE VIDEO & BILLEDER (Google Fotos / iCloud)");
+        ui.horizontal(|ui| {
+            ui.label("Mappe/fil:");
+            ui.add(egui::TextEdit::singleline(&mut state.stamp_target).desired_width(340.0));
+            if ui.button("Vælg mappe...").clicked() {
+                if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                    state.stamp_target = d.to_string_lossy().to_string();
+                }
+            }
+            if ui.button("Vælg fil...").clicked() {
+                if let Some(f) = rfd::FileDialog::new().pick_file() {
+                    state.stamp_target = f.to_string_lossy().to_string();
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Dato:     ");
+            ui.add(
+                egui::TextEdit::singleline(&mut state.stamp_date)
+                    .hint_text("2009-08-10 eller 2009-08-10 14:30")
+                    .desired_width(220.0),
+            );
+            ui.checkbox(&mut state.stamp_overwrite_exif, "Overskriv eksisterende EXIF");
+            if ui.button("📅 SÆT DATO").clicked()
+                && !state.stamp_target.is_empty()
+                && !state.stamp_date.is_empty()
+            {
+                match FileTimestamp::parse_user_date(&state.stamp_date) {
+                    Ok(ts) => {
+                        let target = PathBuf::from(&state.stamp_target);
+                        let ow = state.stamp_overwrite_exif;
+                        let st_slot = state.stamp_status.clone();
+                        if let Ok(mut s) = st_slot.lock() {
+                            *s = format!("Datomærker {} til {}...", target.display(), ts.to_date_str());
+                        }
+                        thread::spawn(move || {
+                            let res = stamp_path_dates(&target, ts, ow);
+                            if let Ok(mut s) = st_slot.lock() {
+                                *s = match res {
+                                    Ok(sum) => format!(
+                                        "✓ Færdig! {} videoer mærket, {} JPG fik EXIF, {} filer opdateret ({} fejl).",
+                                        sum.videos_stamped,
+                                        sum.jpegs_exif_added,
+                                        sum.files_touched,
+                                        sum.errors.len()
+                                    ),
+                                    Err(e) => format!("Fejl: {e}"),
+                                };
+                            }
+                            if beep_enabled {
+                                play_retro_beep(true);
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        if let Ok(mut s) = state.stamp_status.lock() {
+                            *s = format!("Ugyldig dato: {e}");
+                        }
+                    }
+                }
+            }
+        });
+        if let Ok(s) = state.stamp_status.lock() {
+            ui.colored_label(p.accent, s.as_str());
+        }
     });
 }

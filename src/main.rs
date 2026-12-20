@@ -18,6 +18,7 @@ mod picker;
 mod report;
 mod scsi;
 mod sys_win;
+mod timestamp;
 mod tui;
 
 use std::path::PathBuf;
@@ -27,8 +28,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::batch::{run_batch, BatchOptions};
 use crate::commands::{
-    cmd_carve, cmd_dump, cmd_extract, cmd_merge, cmd_probe, cmd_report, cmd_rescue, cmd_to_mp4,
-    DumpArgs,
+    cmd_carve, cmd_dump, cmd_extract, cmd_merge, cmd_probe, cmd_report, cmd_rescue, cmd_set_date,
+    cmd_to_mp4, DumpArgs,
 };
 use crate::disc::RequestedMode;
 use crate::dvd_convert::VideoPreset;
@@ -230,6 +231,21 @@ enum Commands {
         /// Inkludér DVD-menuer (VIDEO_TS.VOB / VTS_XX_0.VOB)
         #[arg(long)]
         include_menus: bool,
+        /// Sæt bestemt dato i MP4 creation_time (fx 2009-08-10; blank = brug skivens dato)
+        #[arg(long)]
+        date: Option<String>,
+    },
+
+    /// Datomærk eksisterende videoer (MP4/MOV/MKV creation_time) og billeder (EXIF + fildato)
+    SetDate {
+        /// Fil eller mappe (fx D:\Restore)
+        path: PathBuf,
+        /// Dato/tid (fx 2009-08-10 eller "2009-08-10 14:30")
+        #[arg(short, long)]
+        date: String,
+        /// Overskriv også eksisterende EXIF-dato på billeder
+        #[arg(long)]
+        overwrite_exif: bool,
     },
 
     /// Stak-mode: smid skiver i én efter én (auto-skip musik, auto-resume, auto-eject)
@@ -452,7 +468,13 @@ fn main() -> Result<()> {
             preset,
             crf,
             include_menus,
-        } => cmd_to_mp4(input, output_dir, preset.into(), crf, include_menus),
+            date,
+        } => cmd_to_mp4(input, output_dir, preset.into(), crf, include_menus, date),
+        Commands::SetDate {
+            path,
+            date,
+            overwrite_exif,
+        } => cmd_set_date(path, date, overwrite_exif),
         Commands::Batch {
             drive,
             out_dir,

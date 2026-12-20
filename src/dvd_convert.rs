@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use anyhow::{anyhow, Context, Result};
 
 use crate::fs_probe::{scan_content, ImageSectorReader, SectorReader, SECTOR_2048};
+use crate::timestamp::{set_file_timestamps, FileTimestamp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoPreset {
@@ -51,6 +52,7 @@ pub struct TitleSet {
     pub total_bytes: u64,
     #[allow(dead_code)]
     pub is_menu: bool,
+    pub timestamp: Option<FileTimestamp>,
     pub source: TitleSource,
 }
 
@@ -111,17 +113,17 @@ pub fn discover_titles(input: &Path, include_menus: bool) -> Result<(String, Vec
                 .map(sanitize_name)
                 .unwrap_or_else(|| "DVD".into())
         };
-        let entries: Vec<(String, u64, Vec<(u64, u64)>)> = scan
+        let entries: Vec<(String, u64, Vec<(u64, u64)>, Option<FileTimestamp>)> = scan
             .files
             .into_iter()
-            .map(|f| (f.path, f.size_bytes, f.extents))
+            .map(|f| (f.path, f.size_bytes, f.extents, f.timestamp.or(scan.creation_timestamp)))
             .collect();
         let titles = group_iso_titles(entries, include_menus);
         Ok((label, titles))
     }
 }
 
-fn collect_host_files(dir: &Path, out: &mut Vec<(String, PathBuf, u64)>) {
+fn collect_host_files(dir: &Path, out: &mut Vec<(String, PathBuf, u64, Option<FileTimestamp>)>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
@@ -136,8 +138,9 @@ fn collect_host_files(dir: &Path, out: &mut Vec<(String, PathBuf, u64)>) {
                 .unwrap_or("")
                 .to_string();
             let rel = p.to_string_lossy().replace('\\', "/");
+            let mtime = meta.modified().ok().and_then(FileTimestamp::from_system_time);
             if !name.is_empty() {
-                out.push((rel, p, meta.len()));
+                out.push((rel, p, meta.len(), mtime));
             }
         }
     }
@@ -228,13 +231,15 @@ fn classify_video_file(path: &str) -> Option<(GroupKey, String)> {
 }
 
 pub fn group_iso_titles(
-    files: Vec<(String, u64, Vec<(u64, u64)>)>,
+    files: Vec<(String, u64, Vec<(u64, u64)>, Option<FileTimestamp>)>,
     include_menus: bool,
 ) -> Vec<TitleSet> {
-    let mut map: BTreeMap<(bool, String), (String, Vec<(u32, u64, Vec<(u64, u64)>)>)> =
-        BTreeMap::new();
+    let mut map: BTreeMap<
+        (bool, String),
+        (String, Vec<(u32, u64, Vec<(u64, u64)>, Option<FileTimestamp>)>),
+    > = BTreeMap::new();
 
-    for (path, size_bytes, extents) in files {
+    for (path, size_bytes, extents, ts) in files {
         let Some((key, display)) = classify_video_file(&path) else {
             continue;
         };
@@ -247,15 +252,19 @@ pub fn group_iso_titles(
         let entry = map
             .entry((key.is_menu, key.group_id))
             .or_insert_with(|| (display, Vec::new()));
-        entry.1.push((key.part_num, size_bytes, extents));
+        entry.1.push((key.part_num, size_bytes, extents, ts));
     }
 
     let mut out = Vec::new();
     for ((is_menu, id), (display_name, mut parts)) in map {
-        parts.sort_by_key(|(pn, _, _)| *pn);
+        parts.sort_by_key(|(pn, _, _, _)| *pn);
         let mut flat_exts = Vec::new();
         let mut total_bytes = 0u64;
-        for (_, sz, exts) in &parts {
+        let mut best_ts: Option<FileTimestamp> = None;
+        for (_, sz, exts, ts) in &parts {
+            if best_ts.is_none() {
+                best_ts = *ts;
+            }
             let mut rem = *sz;
             total_bytes += sz;
             for &(start, cnt) in exts {
@@ -270,16 +279,21 @@ pub fn group_iso_titles(
             part_count: parts.len(),
             total_bytes,
             is_menu,
+            timestamp: best_ts,
             source: TitleSource::IsoExtents(flat_exts),
         });
     }
     out
 }
 
-fn group_host_titles(files: Vec<(String, PathBuf, u64)>, include_menus: bool) -> Vec<TitleSet> {
-    let mut map: BTreeMap<(bool, String), (String, Vec<(u32, PathBuf, u64)>)> = BTreeMap::new();
+fn group_host_titles(
+    files: Vec<(String, PathBuf, u64, Option<FileTimestamp>)>,
+    include_menus: bool,
+) -> Vec<TitleSet> {
+    let mut map: BTreeMap<(bool, String), (String, Vec<(u32, PathBuf, u64, Option<FileTimestamp>)>)> =
+        BTreeMap::new();
 
-    for (rel, path, size_bytes) in files {
+    for (rel, path, size_bytes, ts) in files {
         let Some((key, display)) = classify_video_file(&rel) else {
             continue;
         };
@@ -292,20 +306,22 @@ fn group_host_titles(files: Vec<(String, PathBuf, u64)>, include_menus: bool) ->
         let entry = map
             .entry((key.is_menu, key.group_id))
             .or_insert_with(|| (display, Vec::new()));
-        entry.1.push((key.part_num, path, size_bytes));
+        entry.1.push((key.part_num, path, size_bytes, ts));
     }
 
     let mut out = Vec::new();
     for ((is_menu, id), (display_name, mut parts)) in map {
-        parts.sort_by_key(|(pn, _, _)| *pn);
-        let total_bytes: u64 = parts.iter().map(|(_, _, sz)| *sz).sum();
-        let host_files: Vec<PathBuf> = parts.iter().map(|(_, p, _)| p.clone()).collect();
+        parts.sort_by_key(|(pn, _, _, _)| *pn);
+        let total_bytes: u64 = parts.iter().map(|(_, _, sz, _)| *sz).sum();
+        let best_ts = parts.iter().find_map(|(_, _, _, ts)| *ts);
+        let host_files: Vec<PathBuf> = parts.iter().map(|(_, p, _, _)| p.clone()).collect();
         out.push(TitleSet {
             id,
             display_name,
             part_count: host_files.len(),
             total_bytes,
             is_menu,
+            timestamp: best_ts,
             source: TitleSource::HostFiles(host_files),
         });
     }
@@ -319,8 +335,10 @@ pub fn convert_title_set(
     out_file: &Path,
     preset: VideoPreset,
     crf: u8,
+    override_date: Option<FileTimestamp>,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Result<()> {
+    let effective_ts = override_date.or(title.timestamp);
     if let Some(parent) = out_file.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
@@ -393,6 +411,10 @@ pub fn convert_title_set(
         VideoPreset::LosslessMkv => {
             cmd.args(["-c", "copy"]);
         }
+    }
+
+    if let Some(ts) = effective_ts {
+        cmd.args(["-metadata", &format!("creation_time={}", ts.to_iso8601_utc())]);
     }
 
     cmd.arg(out_file)
@@ -480,6 +502,9 @@ pub fn convert_title_set(
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(anyhow!("ffmpeg fejlede: {}", stderr.trim()));
     }
+    if let Some(ts) = effective_ts {
+        let _ = set_file_timestamps(out_file, ts);
+    }
     Ok(())
 }
 
@@ -509,12 +534,12 @@ mod tests {
     #[test]
     fn groups_vts_titles_and_skips_menus() {
         let files = vec![
-            ("VIDEO_TS/VIDEO_TS.VOB".into(), 50_000, vec![(10, 25)]),
-            ("VIDEO_TS/VTS_01_0.VOB".into(), 100_000, vec![(40, 50)]),
-            ("VIDEO_TS/VTS_01_2.VOB".into(), 400_000, vec![(200, 200)]),
-            ("VIDEO_TS/VTS_01_1.VOB".into(), 500_000, vec![(100, 250)]),
-            ("VIDEO_TS/VTS_02_1.VOB".into(), 200_000, vec![(500, 100)]),
-            ("VIDEO_TS/VTS_01_1.IFO".into(), 4096, vec![(35, 2)]),
+            ("VIDEO_TS/VIDEO_TS.VOB".into(), 50_000, vec![(10, 25)], None),
+            ("VIDEO_TS/VTS_01_0.VOB".into(), 100_000, vec![(40, 50)], None),
+            ("VIDEO_TS/VTS_01_2.VOB".into(), 400_000, vec![(200, 200)], None),
+            ("VIDEO_TS/VTS_01_1.VOB".into(), 500_000, vec![(100, 250)], None),
+            ("VIDEO_TS/VTS_02_1.VOB".into(), 200_000, vec![(500, 100)], None),
+            ("VIDEO_TS/VTS_01_1.IFO".into(), 4096, vec![(35, 2)], None),
         ];
 
         let no_menu = group_iso_titles(files.clone(), false);
@@ -537,7 +562,7 @@ mod tests {
 
     #[test]
     fn groups_vcd_tracks() {
-        let files = vec![("MPEGAV/AVSEQ01.DAT".into(), 1_000_000, vec![(50, 500)])];
+        let files = vec![("MPEGAV/AVSEQ01.DAT".into(), 1_000_000, vec![(50, 500)], None)];
         let titles = group_iso_titles(files, false);
         assert_eq!(titles.len(), 1);
         assert_eq!(titles[0].id, "AVSEQ01");

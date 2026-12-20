@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::disc::{extract_cd_user_data_2048, DiscInfo, TrackInfo};
 use crate::scsi::mmc::MmcDrive;
 use crate::scsi::ScsiTransport;
+use crate::timestamp::FileTimestamp;
 
 pub const SECTOR_2048: usize = 2048;
 
@@ -115,6 +116,7 @@ pub struct DiscFile {
     /// `(start_lba, sector_count)` extents on disc/image.
     pub extents: Vec<(u64, u64)>,
     pub category: FileCategory,
+    pub timestamp: Option<FileTimestamp>,
 }
 
 impl DiscFile {
@@ -150,6 +152,7 @@ pub struct ContentScan {
     pub filesystem: String,
     pub volume_label: String,
     pub creation_date: Option<String>,
+    pub creation_timestamp: Option<FileTimestamp>,
     pub publisher_or_app: Option<String>,
     pub is_dvd_video: bool,
     pub is_vcd_svcd: bool,

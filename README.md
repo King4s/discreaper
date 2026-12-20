@@ -64,9 +64,12 @@ cargo build --release
 .\target\release\discreaper.exe merge drev1.iso drev2.iso -o master.iso
 
 # Konvertér DVD-Video (ISO eller VIDEO_TS-mappe) til Cloud-klar MP4 / Smooth 50fps / tabsfri MKV
-.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset cloud-mp4
+.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset cloud-mp4 --date 2009-08-10
 .\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset smooth50
 .\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset lossless-mkv
+
+# Datomærk eksisterende videoer/billeder (Google Fotos / iCloud creation_time + EXIF + fildato)
+.\target\release\discreaper.exe set-date D:\Restore --date 2009-08-10
 
 # HTML-rapport med cirkulært CD/DVD-kort
 .\target\release\discreaper.exe report master.iso --html --sha256

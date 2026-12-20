@@ -226,6 +226,7 @@ mod tests {
                 size_bytes: 4096,
                 extents: vec![(90, 2)],
                 category: FileCategory::Photo,
+                timestamp: None,
             }],
             photo_count: 1,
             ..Default::default()
