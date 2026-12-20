@@ -5,6 +5,7 @@ use crate::report::DamageReport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
+    ConvertDvdMp4,
     ExtractMedia,
     OpenFilesRescue,
     MountExplorer,
@@ -54,6 +55,12 @@ pub fn build_advice(
         .unwrap_or(0);
     let remaining = stats.remaining_for_recovery();
 
+    let is_video_disc = damage.is_some_and(|d| d.scan.is_dvd_video || d.scan.is_vcd_svcd);
+    let act_dvd_mp4 = SuggestedAction {
+        kind: ActionKind::ConvertDvdMp4,
+        label: "🎬 Konvertér DVD → Cloud MP4".into(),
+        cli_hint: format!("discreaper to-mp4 {img_q} -o D:\\Film"),
+    };
     let act_extract = SuggestedAction {
         kind: ActionKind::ExtractMedia,
         label: "📂 Udpak foto/video/kryp".into(),
@@ -95,7 +102,7 @@ pub fn build_advice(
         cli_hint: "Indsæt næste skive og kør probe/dump".into(),
     };
 
-    let (tone, headline, mut explanation, actions) = if remaining == 0 && has_files {
+    let (tone, headline, mut explanation, mut actions) = if remaining == 0 && has_files {
         (
             AdviceTone::Ok,
             "✓ 100% reddet! Alle sektorer er intakte.".into(),
@@ -168,6 +175,21 @@ pub fn build_advice(
             vec![act_carve, act_merge, act_hammer],
         )
     };
+
+    if is_video_disc {
+        let insert_at = if matches!(
+            actions.first().map(|a| a.kind),
+            Some(ActionKind::OpenFilesRescue)
+        ) {
+            1
+        } else {
+            0
+        };
+        actions.insert(insert_at, act_dvd_mp4);
+        explanation.push_str(
+            " DVD-Video/VCD opdaget — kan konverteres direkte til Cloud-klar H.264 MP4!",
+        );
+    }
 
     if css_alerts > 0 {
         explanation.push_str(&format!(
@@ -272,5 +294,25 @@ mod tests {
         let adv = build_advice(map.stats(), None, false, 0, "E:", Path::new("raw.iso"));
         assert_eq!(adv.tone, AdviceTone::Info);
         assert_eq!(adv.actions[0].kind, ActionKind::OpenCarver);
+    }
+
+    #[test]
+    fn dvd_video_dump_promotes_convert_mp4() {
+        let mut map = SectorMap::new(100, 2048);
+        map.set_range(0, 100, SectorState::Finished);
+        let scan = ContentScan {
+            is_dvd_video: true,
+            files: vec![DiscFile {
+                path: "VIDEO_TS/VTS_01_1.VOB".into(),
+                size_bytes: 4096,
+                extents: vec![(10, 2)],
+                category: FileCategory::Video,
+            }],
+            video_count: 1,
+            ..Default::default()
+        };
+        let dmg = evaluate_damage(scan, &map);
+        let adv = build_advice(map.stats(), Some(&dmg), false, 0, "E:", Path::new("dvd.iso"));
+        assert_eq!(adv.actions[0].kind, ActionKind::ConvertDvdMp4);
     }
 }

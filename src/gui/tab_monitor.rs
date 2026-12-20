@@ -154,6 +154,10 @@ fn execute_suggested_action(app: &mut DiscReaperApp, kind: ActionKind) {
         return;
     };
     match kind {
+        ActionKind::ConvertDvdMp4 => {
+            app.dvd_tab.scan_input(img);
+            app.tab = ActiveTab::DvdMp4;
+        }
         ActionKind::ExtractMedia => {
             let dmg_opt = app.last_dump_damage.lock().ok().and_then(|g| g.clone());
             if let Some(dmg) = dmg_opt {

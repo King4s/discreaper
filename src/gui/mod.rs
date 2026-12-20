@@ -1,4 +1,5 @@
 mod disc_viz;
+mod tab_dvd;
 mod tab_monitor;
 mod tab_probe;
 mod tabs_extra;
@@ -20,6 +21,7 @@ use crate::config::AppConfig;
 use crate::disc::{generate_cue_sheet, probe_disc, DiscInfo, ReadMode, RequestedMode};
 use crate::engine::{EngineCommand, EngineConfig, EngineSnapshot, RescueEngine};
 use crate::fs_probe::{compute_disc_fingerprint, scan_content, ContentScan, DriveSectorReader};
+use crate::gui::tab_dvd::{render_dvd_tab, DvdTabState};
 use crate::gui::tab_monitor::render_monitor_tab;
 use crate::gui::tab_probe::render_probe_dump_tab;
 use crate::gui::tabs_extra::{
@@ -42,6 +44,7 @@ pub(super) enum ActiveTab {
     FilesRescue,
     CarveMerge,
     Batch,
+    DvdMp4,
 }
 
 #[derive(Clone)]
@@ -91,6 +94,7 @@ pub(super) struct DiscReaperApp {
     pub matrix_mode: bool,
 
     pub extra: ExtraTabsState,
+    pub dvd_tab: DvdTabState,
 }
 
 impl DiscReaperApp {
@@ -103,6 +107,7 @@ impl DiscReaperApp {
         if !cfg.default_out_dir.is_empty() {
             extra.batch_out_dir = cfg.default_out_dir.clone();
         }
+        let dvd_tab = DvdTabState::new(cfg.default_out_dir.clone());
         Self {
             theme,
             cfg,
@@ -134,6 +139,7 @@ impl DiscReaperApp {
             cmd_tx: None,
             matrix_mode: false,
             extra,
+            dvd_tab,
         }
     }
 
@@ -507,6 +513,7 @@ impl eframe::App for DiscReaperApp {
                 ui.selectable_value(&mut self.tab, ActiveTab::FilesRescue, "3. FILER & RESCUE");
                 ui.selectable_value(&mut self.tab, ActiveTab::CarveMerge, "4. CARVE & MERGE");
                 ui.selectable_value(&mut self.tab, ActiveTab::Batch, "5. STAK / BATCH");
+                ui.selectable_value(&mut self.tab, ActiveTab::DvdMp4, "6. DVD → MP4");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     draw_led(ui, "ACTIVITY", p.accent, running || self.probe_busy);
                 });
@@ -523,6 +530,7 @@ impl eframe::App for DiscReaperApp {
             }
             ActiveTab::CarveMerge => render_carve_merge_tab(ui, &mut self.extra, p),
             ActiveTab::Batch => render_batch_tab(ui, &mut self.extra, &self.selected_drive, p),
+            ActiveTab::DvdMp4 => render_dvd_tab(ui, &mut self.dvd_tab, self.cfg.beep_enabled, p),
         });
     }
 }

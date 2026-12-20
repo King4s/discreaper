@@ -582,3 +582,49 @@ pub fn cmd_merge(images: Vec<PathBuf>, output: PathBuf, sector_size: u64) -> Res
     );
     Ok(())
 }
+
+pub fn cmd_to_mp4(
+    input: PathBuf,
+    output_dir: PathBuf,
+    preset: crate::dvd_convert::VideoPreset,
+    crf: u8,
+    include_menus: bool,
+) -> Result<()> {
+    use crate::dvd_convert::{check_ffmpeg, convert_title_set, discover_titles};
+    let ver = check_ffmpeg()?;
+    println!("Bruger {ver}");
+    let (label, titles) = discover_titles(&input, include_menus)?;
+    if titles.is_empty() {
+        println!("Ingen DVD-Video/VOB/VCD-titler fundet i {}.", input.display());
+        return Ok(());
+    }
+    std::fs::create_dir_all(&output_dir)?;
+    let iso_opt = (!input.is_dir()).then_some(input.as_path());
+    println!("Fundet {} titler på '{label}' — format: {}", titles.len(), preset.label());
+
+    for (i, t) in titles.iter().enumerate() {
+        let out_file = output_dir.join(format!("{label}_{}.{}", t.id, preset.ext()));
+        let mb = t.total_bytes as f64 / (1024.0 * 1024.0);
+        println!(
+            "\n[{}/{}] {} ({mb:.1} MiB, {} dele) → {}",
+            i + 1,
+            titles.len(),
+            t.display_name,
+            t.part_count,
+            out_file.display()
+        );
+        let mut last_pct = 0u64;
+        convert_title_set(iso_opt, t, &out_file, preset, crf, |fed, tot| {
+            let pct = ((fed as f64 / tot.max(1) as f64) * 100.0) as u64;
+            if pct >= last_pct + 10 || pct == 100 {
+                last_pct = pct;
+                println!("  {pct}%...");
+            }
+        })?;
+        let out_mb = std::fs::metadata(&out_file).map(|m| m.len()).unwrap_or(0) as f64 / (1024.0 * 1024.0);
+        println!("  ✓ Gemt ({out_mb:.1} MiB): {}", out_file.display());
+    }
+    crate::sys_win::play_retro_beep(true);
+    println!("\nFærdig! Alle Cloud-klare videoer ligger i {}", output_dir.display());
+    Ok(())
+}

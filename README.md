@@ -1,4 +1,4 @@
-# DiscReaper v0.3 — RAW SCSI Optical Recovery Lab
+# DiscReaper v0.5 — RAW SCSI Optical Recovery Lab
 
 Hardcore Windows raw SCSI/SPTI direkte CD/DVD-læser og professionelt redningsværktøj i Rust — med **Retro Hardware-Lab GUI**, live terminal TUI, File Carver, Multi-Drive Merge og CD Mode-1 EDC-verificering.
 
@@ -11,6 +11,7 @@ Vælg mellem 4 temaer i toppen: **`DARK`** (standard dark mode), **`CRT GREEN`**
 - **3. FILER & RESCUE**: Indlæs `.iso/.bin`, filtrér & søg, mount/åbn i Stifinder, markér besk. billeder/video, kør kirurgisk redning, udpak filer direkte eller åbn den interaktive HTML-rapport.
 - **4. CARVE & MERGE**: Forensic File Carver (redder foto/video uden filsystem) og Multi-Drive Merge (flet 2 dumps fra forskellige lasere).
 - **5. STAK / BATCH**: Start stak-mode med auto-skip af musik, auto-resume via fingerprint og auto-eject.
+- **6. DVD → MP4**: Konvertér gamle DVD-Video (`.iso/.bin` eller `VIDEO_TS`/VOB/VCD) direkte til **Cloud-klar H.264 MP4** (Google Photos, iCloud, OneDrive, TV, mobil), **Smooth 50/60fps** (bob deinterlace til videokameraer) eller **tabsfri MKV** via `ffmpeg`.
 
 ## Pro-funktioner (CLI + GUI)
 
@@ -61,6 +62,11 @@ cargo build --release
 
 # Flet dumps fra 2 forskellige drev
 .\target\release\discreaper.exe merge drev1.iso drev2.iso -o master.iso
+
+# Konvertér DVD-Video (ISO eller VIDEO_TS-mappe) til Cloud-klar MP4 / Smooth 50fps / tabsfri MKV
+.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset cloud-mp4
+.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset smooth50
+.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset lossless-mkv
 
 # HTML-rapport med cirkulært CD/DVD-kort
 .\target\release\discreaper.exe report master.iso --html --sha256

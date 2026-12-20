@@ -6,6 +6,7 @@ mod cli_output;
 mod commands;
 mod config;
 mod disc;
+mod dvd_convert;
 mod engine;
 mod extract;
 mod fs_probe;
@@ -26,9 +27,11 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::batch::{run_batch, BatchOptions};
 use crate::commands::{
-    cmd_carve, cmd_dump, cmd_extract, cmd_merge, cmd_probe, cmd_report, cmd_rescue, DumpArgs,
+    cmd_carve, cmd_dump, cmd_extract, cmd_merge, cmd_probe, cmd_report, cmd_rescue, cmd_to_mp4,
+    DumpArgs,
 };
 use crate::disc::RequestedMode;
+use crate::dvd_convert::VideoPreset;
 use crate::scsi::spti::enumerate_optical_drives;
 
 #[derive(Parser)]
@@ -211,6 +214,24 @@ enum Commands {
         sector_size: u64,
     },
 
+    /// Konvertér DVD-Video (.iso/.bin/VIDEO_TS) eller VCD til Cloud-klar H.264 MP4 / tabsfri MKV
+    ToMp4 {
+        /// DVD-image (.iso/.bin) eller VIDEO_TS-mappe
+        input: PathBuf,
+        /// Output-mappe til de konverterede filmfiler
+        #[arg(short, long)]
+        output_dir: PathBuf,
+        /// Format/preset
+        #[arg(long, value_enum, default_value_t = CliPreset::CloudMp4)]
+        preset: CliPreset,
+        /// H.264 kvalitet CRF (16=arkiv, 18=standard, 23=kompakt)
+        #[arg(long, default_value_t = 18)]
+        crf: u8,
+        /// Inkludér DVD-menuer (VIDEO_TS.VOB / VTS_XX_0.VOB)
+        #[arg(long)]
+        include_menus: bool,
+    },
+
     /// Stak-mode: smid skiver i én efter én (auto-skip musik, auto-resume, auto-eject)
     Batch {
         drive: String,
@@ -247,6 +268,23 @@ enum Commands {
         #[arg(long)]
         no_hash: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliPreset {
+    CloudMp4,
+    Smooth50,
+    LosslessMkv,
+}
+
+impl From<CliPreset> for VideoPreset {
+    fn from(p: CliPreset) -> Self {
+        match p {
+            CliPreset::CloudMp4 => Self::CloudMp4,
+            CliPreset::Smooth50 => Self::Smooth50Mp4,
+            CliPreset::LosslessMkv => Self::LosslessMkv,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -408,6 +446,13 @@ fn main() -> Result<()> {
             output,
             sector_size,
         } => cmd_merge(images, output, sector_size),
+        Commands::ToMp4 {
+            input,
+            output_dir,
+            preset,
+            crf,
+            include_menus,
+        } => cmd_to_mp4(input, output_dir, preset.into(), crf, include_menus),
         Commands::Batch {
             drive,
             out_dir,
