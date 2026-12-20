@@ -2,6 +2,7 @@ use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Rect, Stroke
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetroTheme {
+    DarkPro,
     CrtPhosphor,
     AmberTerminal,
     Win98Classic,
@@ -10,14 +11,49 @@ pub enum RetroTheme {
 impl RetroTheme {
     pub fn label(self) -> &'static str {
         match self {
+            Self::DarkPro => "DARK",
             Self::CrtPhosphor => "CRT GREEN",
             Self::AmberTerminal => "AMBER",
             Self::Win98Classic => "WIN98",
         }
     }
 
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::DarkPro => "dark",
+            Self::CrtPhosphor => "crt",
+            Self::AmberTerminal => "amber",
+            Self::Win98Classic => "win98",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "crt" | "green" => Self::CrtPhosphor,
+            "amber" => Self::AmberTerminal,
+            "win98" | "classic" => Self::Win98Classic,
+            _ => Self::DarkPro,
+        }
+    }
+
     pub fn palette(self) -> Palette {
         match self {
+            Self::DarkPro => Palette {
+                bg: Color32::from_rgb(17, 20, 25),
+                panel: Color32::from_rgb(25, 30, 38),
+                border: Color32::from_rgb(46, 55, 70),
+                border_hi: Color32::from_rgb(56, 189, 248),
+                text: Color32::from_rgb(230, 237, 243),
+                muted: Color32::from_rgb(139, 152, 169),
+                accent: Color32::from_rgb(56, 189, 248),
+                warn: Color32::from_rgb(245, 158, 11),
+                err: Color32::from_rgb(239, 68, 68),
+                good: Color32::from_rgb(34, 197, 94),
+                untried: Color32::from_rgb(46, 53, 64),
+                trim: Color32::from_rgb(234, 179, 8),
+                scrape: Color32::from_rgb(249, 115, 22),
+                head: Color32::from_rgb(34, 211, 238),
+            },
             Self::CrtPhosphor => Palette {
                 bg: Color32::from_rgb(10, 14, 11),
                 panel: Color32::from_rgb(16, 23, 18),

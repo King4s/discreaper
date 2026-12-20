@@ -3,6 +3,7 @@ mod carver;
 mod cd_ecc;
 mod cli_output;
 mod commands;
+mod config;
 mod disc;
 mod engine;
 mod extract;
@@ -14,6 +15,7 @@ mod merge;
 mod picker;
 mod report;
 mod scsi;
+mod sys_win;
 mod tui;
 
 use std::path::PathBuf;
@@ -60,6 +62,9 @@ enum Commands {
         /// Vis fil-liste (op til 100 filer) direkte uden at mounte
         #[arg(long)]
         list_files: bool,
+        /// Tjek om skiven allerede er dumpet i denne mappe (via fingerprint)
+        #[arg(long)]
+        check_dir: Option<PathBuf>,
     },
 
     /// Dump en CD/DVD med multi-fase redningsmotor, mapfile-resume og live TUI
@@ -280,7 +285,8 @@ fn main() -> Result<()> {
             sectors,
             no_scan,
             list_files,
-        } => cmd_probe(drive, sectors, no_scan, list_files),
+            check_dir,
+        } => cmd_probe(drive, sectors, no_scan, list_files, check_dir),
         Commands::Dump {
             drive,
             output,

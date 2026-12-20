@@ -77,7 +77,13 @@ pub fn run_engine_ui(
     Ok(())
 }
 
-pub fn cmd_probe(drive: String, sectors: Option<u64>, no_scan: bool, list_files: bool) -> Result<()> {
+pub fn cmd_probe(
+    drive: String,
+    sectors: Option<u64>,
+    no_scan: bool,
+    list_files: bool,
+    check_dir: Option<PathBuf>,
+) -> Result<()> {
     let dev = normalize_drive_path(&drive)?;
     let transport = SptiTransport::open(&dev).map_err(format_open_error)?;
     let mut mmc = MmcDrive::new(transport);
@@ -92,6 +98,22 @@ pub fn cmd_probe(drive: String, sectors: Option<u64>, no_scan: bool, list_files:
         let scan = scan_content(&mut reader, ses, &info.tracks, 256);
         let fp = compute_disc_fingerprint(&info, &mut reader, ses);
         cli_output::print_content_scan(&scan, &fp);
+        if let Some(dir) = check_dir {
+            let idx = crate::batch::index_existing_maps(&dir);
+            if let Some((img, mp)) = idx.get(&fp) {
+                let ss = crate::gui::guess_sector_size_pub(img);
+                if let Ok(m) = SectorMap::load(mp, ss) {
+                    let st = m.stats();
+                    println!(
+                        "\n⚠ ALLEREDE DUMPET i {}: {} ({:.2}% reddet, {} dårlige)",
+                        dir.display(),
+                        img.display(),
+                        st.recovered_pct(),
+                        st.bad
+                    );
+                }
+            }
+        }
         if list_files {
             cli_output::print_file_list(&scan);
         }
@@ -162,6 +184,16 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     let resolved_mode: ReadMode = info.resolve_read_mode(a.mode, &a.output);
     let map_path = a.map.unwrap_or_else(|| default_map_path(&a.output));
     let sector_size = resolved_mode.image_sector_size() as u64;
+    if let Some(free_b) = crate::sys_win::free_disk_bytes(&a.output) {
+        let est_b = info.total_sectors * sector_size;
+        if free_b < est_b.saturating_add(200 * 1024 * 1024) {
+            eprintln!(
+                "⚠ ADVARSEL: Lav diskplads ({:.2} GiB ledig, skive ≈ {:.2} GiB)!",
+                free_b as f64 / (1024.0 * 1024.0 * 1024.0),
+                est_b as f64 / (1024.0 * 1024.0 * 1024.0)
+            );
+        }
+    }
     let sector_map = if map_path.exists() {
         let loaded = SectorMap::load(&map_path, sector_size)
             .with_context(|| format!("Kunne ikke indlæse mapfile {}", map_path.display()))?;
@@ -218,6 +250,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     };
 
     run_engine_ui(mmc, cfg, sector_map, a.no_tui)?;
+    crate::sys_win::play_retro_beep(true);
 
     if !a.no_report {
         if let Ok(final_map) = SectorMap::load(&map_path, sector_size) {

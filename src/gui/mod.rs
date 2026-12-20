@@ -1,4 +1,5 @@
 mod disc_viz;
+mod tab_probe;
 mod tabs_extra;
 mod theme;
 
@@ -12,19 +13,25 @@ use std::time::Duration;
 use anyhow::Result;
 use eframe::egui;
 
+use crate::batch::index_existing_maps;
+use crate::config::AppConfig;
 use crate::disc::{generate_cue_sheet, probe_disc, DiscInfo, ReadMode, RequestedMode};
 use crate::engine::{EngineCommand, EngineConfig, EngineSnapshot, LogLevel, RescueEngine};
-use crate::fs_probe::{compute_disc_fingerprint, scan_content, ContentScan, ContentVerdict, DriveSectorReader};
+use crate::fs_probe::{compute_disc_fingerprint, scan_content, ContentScan, DriveSectorReader};
 use crate::gui::disc_viz::draw_disc_visualizer;
+use crate::gui::tab_probe::render_probe_dump_tab;
 use crate::gui::tabs_extra::{
-    render_batch_tab, render_carve_merge_tab, render_files_tab, ExtraTabsState,
+    guess_sector_size, render_batch_tab, render_carve_merge_tab, render_files_tab, ExtraTabsState,
 };
 use crate::gui::theme::{apply_theme, draw_led, retro_frame, retro_progress_bar, RetroTheme};
+use crate::html_report::write_html_report;
 use crate::mapfile::SectorMap;
-use crate::scsi::media_id::{probe_media_id, ArchivalRisk, MediaIdentity};
+use crate::report::{analyze_damage, compute_sha256, open_in_explorer, write_report_file};
+use crate::scsi::media_id::{probe_media_id, MediaIdentity};
 use crate::scsi::mmc::MmcDrive;
-use crate::scsi::spti::{enumerate_optical_drives, SptiTransport};
 use crate::scsi::normalize_drive_path;
+use crate::scsi::spti::{enumerate_optical_drives, SptiTransport};
+use crate::sys_win::{is_elevated, play_retro_beep, relaunch_as_admin};
 use crate::tui::format_duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,86 +44,108 @@ enum ActiveTab {
 }
 
 #[derive(Clone)]
-struct ProbeResult {
-    info: DiscInfo,
-    scan: ContentScan,
-    fingerprint: String,
-    media_id: Option<MediaIdentity>,
-    session_start: u64,
+pub(super) struct ProbeResult {
+    pub info: DiscInfo,
+    pub scan: ContentScan,
+    pub fingerprint: String,
+    pub media_id: Option<MediaIdentity>,
+    pub session_start: u64,
 }
 
-struct DiscReaperApp {
-    theme: RetroTheme,
+pub(super) struct DiscReaperApp {
+    pub theme: RetroTheme,
+    pub cfg: AppConfig,
+    elevated: bool,
     tab: ActiveTab,
     drives: Vec<String>,
     selected_drive: String,
-    probe: Option<ProbeResult>,
-    probe_status: String,
 
-    // Dump options
-    output_path: String,
-    mode_idx: usize, // 0=Auto, 1=Data, 2=Raw, 3=RawC2
-    fast_only: bool,
-    outer_first: bool,
-    infinite: bool,
-    speed_sweep: bool,
-    salvage_raw: bool,
-    retries: u32,
-    stop_after_stale: u32,
-    cooldown_secs: u64,
+    // Async probe state
+    pub probe: Option<ProbeResult>,
+    pub probe_busy: bool,
+    probe_result_slot: Arc<Mutex<Option<Result<ProbeResult, String>>>>,
+    pub probe_status: String,
+    pub show_probe_files: bool,
+    pub probe_file_search: String,
+    pub existing_dump: Option<(PathBuf, f64, u64)>,
+
+    // Dump settings
+    pub output_path: String,
+    pub mode_idx: usize,
+    last_dump_image: Option<PathBuf>,
+    last_dump_session: u64,
+    last_dump_summary: String,
+    last_dump_media: Option<MediaIdentity>,
+    last_dump_fp: String,
+    last_dump_html: Option<PathBuf>,
+    post_dump_status: Arc<Mutex<String>>,
+    was_running: bool,
 
     // Live worker state
     snapshot: Option<Arc<Mutex<EngineSnapshot>>>,
     cmd_tx: Option<Sender<EngineCommand>>,
     matrix_mode: bool,
 
-    // Extra tabs
     extra: ExtraTabsState,
 }
 
 impl DiscReaperApp {
     fn new() -> Self {
+        let cfg = AppConfig::load();
+        let theme = RetroTheme::from_key(&cfg.theme);
         let drives = enumerate_optical_drives();
         let selected_drive = drives.first().cloned().unwrap_or_else(|| "E:".into());
+        let mut extra = ExtraTabsState::new();
+        if !cfg.default_out_dir.is_empty() {
+            extra.batch_out_dir = cfg.default_out_dir.clone();
+        }
         Self {
-            theme: RetroTheme::CrtPhosphor,
+            theme,
+            cfg,
+            elevated: is_elevated(),
             tab: ActiveTab::ProbeDump,
             drives,
             selected_drive,
             probe: None,
+            probe_busy: false,
+            probe_result_slot: Arc::new(Mutex::new(None)),
             probe_status: "Klar. Tryk [PROBE SKIVE] for rå SCSI-analyse.".into(),
+            show_probe_files: false,
+            probe_file_search: String::new(),
+            existing_dump: None,
             output_path: String::new(),
             mode_idx: 0,
-            fast_only: true,
-            outer_first: false,
-            infinite: false,
-            speed_sweep: true,
-            salvage_raw: false,
-            retries: 10,
-            stop_after_stale: 3,
-            cooldown_secs: 15,
+            last_dump_image: None,
+            last_dump_session: 0,
+            last_dump_summary: String::new(),
+            last_dump_media: None,
+            last_dump_fp: String::new(),
+            last_dump_html: None,
+            post_dump_status: Arc::new(Mutex::new(String::new())),
+            was_running: false,
             snapshot: None,
             cmd_tx: None,
             matrix_mode: false,
-            extra: ExtraTabsState::new(),
+            extra,
         }
     }
 
-    fn run_probe(&mut self) {
+    pub(super) fn start_probe_async(&mut self) {
+        if self.probe_busy {
+            return;
+        }
         let Ok(dev) = normalize_drive_path(&self.selected_drive) else {
             self.probe_status = "Ugyldigt drevbogstav.".into();
             return;
         };
-        let transport = match SptiTransport::open(&dev) {
-            Ok(t) => t,
-            Err(e) => {
-                self.probe_status = format!("Fejl: {e}");
-                return;
-            }
-        };
-        let mut mmc = MmcDrive::new(transport);
-        match probe_disc(&mut mmc, None) {
-            Ok(info) => {
+        self.probe_busy = true;
+        self.probe_status = format!("Prober {dev}... (SCSI / Media ID / ISO / entropi)");
+        let slot = self.probe_result_slot.clone();
+        thread::spawn(move || {
+            let res = (|| -> Result<ProbeResult, String> {
+                let transport = SptiTransport::open(&dev).map_err(|e| e.to_string())?;
+                let mut mmc = MmcDrive::new(transport);
+                let info = probe_disc(&mut mmc, None).map_err(|e| e.to_string())?;
                 let ses = mmc.read_last_session_start().unwrap_or(0) as u64;
                 let media_id = probe_media_id(&mut mmc, info.profile.family());
                 let (scan, fp) = {
@@ -125,34 +154,83 @@ impl DiscReaperApp {
                     let f = compute_disc_fingerprint(&info, &mut reader, ses);
                     (s, f)
                 };
-                if self.output_path.is_empty() {
-                    let safe: String = scan
-                        .volume_label
-                        .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                        .collect();
-                    let label = if safe.trim_matches('_').is_empty() {
-                        "disc".into()
-                    } else {
-                        safe.trim_matches('_').to_string()
-                    };
-                    let ext = if info.has_audio_track() { "bin" } else { "iso" };
-                    self.output_path = format!("{label}_{}.{ext}", &fp[..fp.len().min(8)]);
-                }
-                self.probe_status = format!("Probe OK — {}", scan.verdict.label());
-                self.probe = Some(ProbeResult {
+                Ok(ProbeResult {
                     info,
                     scan,
                     fingerprint: fp,
                     media_id,
                     session_start: ses,
-                });
+                })
+            })();
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(res);
             }
-            Err(e) => self.probe_status = format!("Probe fejlede: {e}"),
+        });
+    }
+
+    fn poll_probe_result(&mut self) {
+        let taken = self
+            .probe_result_slot
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        let Some(res) = taken else {
+            return;
+        };
+        self.probe_busy = false;
+        match res {
+            Ok(pr) => {
+                let safe: String = pr
+                    .scan
+                    .volume_label
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect();
+                let label = if safe.trim_matches('_').is_empty() {
+                    "disc".into()
+                } else {
+                    safe.trim_matches('_').to_string()
+                };
+                let ext = if pr.info.has_audio_track() { "bin" } else { "iso" };
+                let filename = format!("{label}_{}.{ext}", &pr.fingerprint[..pr.fingerprint.len().min(8)]);
+                let suggested = if !self.cfg.default_out_dir.is_empty() {
+                    PathBuf::from(&self.cfg.default_out_dir).join(filename)
+                } else {
+                    PathBuf::from(filename)
+                };
+                self.output_path = suggested.to_string_lossy().to_string();
+                self.probe_status = format!("Probe OK — {}", pr.scan.verdict.label());
+                self.probe = Some(pr);
+                self.refresh_duplicate_check();
+            }
+            Err(e) => {
+                self.probe_status = format!("Probe fejlede: {e}");
+                self.existing_dump = None;
+            }
         }
     }
 
-    fn start_dump(&mut self, override_target: Option<(PathBuf, PathBuf, Vec<(u64, u64)>)>) {
+    pub(super) fn refresh_duplicate_check(&mut self) {
+        self.existing_dump = None;
+        let Some(ref pr) = self.probe else {
+            return;
+        };
+        let search_dir = if !self.cfg.default_out_dir.is_empty() {
+            PathBuf::from(&self.cfg.default_out_dir)
+        } else {
+            std::env::current_dir().unwrap_or_default()
+        };
+        let idx = index_existing_maps(&search_dir);
+        if let Some((img, mp)) = idx.get(&pr.fingerprint) {
+            let ss = guess_sector_size(img);
+            if let Ok(m) = SectorMap::load(mp, ss) {
+                let st = m.stats();
+                self.existing_dump = Some((img.clone(), st.recovered_pct(), st.bad));
+            }
+        }
+    }
+
+    pub(super) fn start_dump(&mut self, override_target: Option<(PathBuf, PathBuf, Vec<(u64, u64)>)>) {
         if self.snapshot.as_ref().is_some_and(|s| !s.lock().unwrap().finished) {
             self.probe_status = "En dump kører allerede!".into();
             return;
@@ -173,6 +251,7 @@ impl DiscReaperApp {
             return;
         };
         let ses = mmc.read_last_session_start().unwrap_or(0) as u64;
+        let media_id = probe_media_id(&mut mmc, info.profile.family());
         let fp = {
             let mut reader = DriveSectorReader { drive: &mut mmc };
             compute_disc_fingerprint(&info, &mut reader, ses)
@@ -184,7 +263,7 @@ impl DiscReaperApp {
             } else {
                 let ip = PathBuf::from(&self.output_path);
                 let mp = PathBuf::from(format!("{}.map", ip.display()));
-                (ip, mp, None, self.fast_only)
+                (ip, mp, None, self.cfg.fast_only)
             };
 
         let req_mode = match self.mode_idx {
@@ -206,6 +285,16 @@ impl DiscReaperApp {
             let _ = fs::write(cue_p, generate_cue_sheet(bin_name, &info));
         }
 
+        self.last_dump_image = Some(img_path.clone());
+        self.last_dump_session = ses;
+        self.last_dump_summary = format!("{} ({})", info.inquiry.display_name(), info.profile);
+        self.last_dump_media = media_id;
+        self.last_dump_fp = fp.clone();
+        self.last_dump_html = None;
+        if let Ok(mut st) = self.post_dump_status.lock() {
+            st.clear();
+        }
+
         let cfg = EngineConfig {
             drive_path: dev,
             drive_model: info.inquiry.display_name(),
@@ -219,20 +308,20 @@ impl DiscReaperApp {
             chunk_sectors: if target_ranges.is_some() { 4 } else { 16 },
             skip_sectors: 64,
             max_skip_sectors: 4096,
-            retries: self.retries,
-            infinite: self.infinite,
+            retries: self.cfg.retries,
+            infinite: self.cfg.infinite,
             reseek_distance: 20_000,
             c2_votes: 5,
-            salvage_raw: self.salvage_raw,
+            salvage_raw: self.cfg.salvage_raw,
             initial_speed_mult: None,
             capacity_is_estimated: info.capacity_is_estimated,
             tune_error_recovery: true,
             fast_only: fast_flag,
-            stop_after_stale: (self.stop_after_stale > 0).then_some(self.stop_after_stale),
-            per_sector_speed_sweep: self.speed_sweep,
+            stop_after_stale: (self.cfg.stop_after_stale > 0).then_some(self.cfg.stop_after_stale),
+            per_sector_speed_sweep: self.cfg.speed_sweep,
             target_ranges,
-            outer_first: self.outer_first,
-            thermal_cooldown_secs: self.cooldown_secs,
+            outer_first: self.cfg.outer_first,
+            thermal_cooldown_secs: self.cfg.cooldown_secs,
         };
 
         let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, smap.stats())));
@@ -242,8 +331,56 @@ impl DiscReaperApp {
             thread::spawn(move || engine.run());
             self.snapshot = Some(snap);
             self.cmd_tx = Some(tx);
+            self.was_running = true;
             self.tab = ActiveTab::Monitor;
         }
+    }
+
+    fn handle_dump_finished(&mut self) {
+        if self.cfg.beep_enabled {
+            play_retro_beep(true);
+        }
+        if !self.cfg.auto_report {
+            return;
+        }
+        let Some(img) = self.last_dump_image.clone() else {
+            return;
+        };
+        let mp = PathBuf::from(format!("{}.map", img.display()));
+        let rp = PathBuf::from(format!("{}.report.txt", img.display()));
+        let hp = PathBuf::from(format!("{}.report.html", img.display()));
+        self.last_dump_html = Some(hp.clone());
+        let ses = self.last_dump_session;
+        let summary = self.last_dump_summary.clone();
+        let media = self.last_dump_media.clone();
+        let fp = self.last_dump_fp.clone();
+        let do_hash = self.cfg.auto_hash;
+        let status_slot = self.post_dump_status.clone();
+        if let Ok(mut s) = status_slot.lock() {
+            *s = "Genererer TXT + HTML rapport...".into();
+        }
+        thread::spawn(move || {
+            let ss = guess_sector_size(&img);
+            let Ok(smap) = SectorMap::load(&mp, ss) else {
+                return;
+            };
+            let dmg = analyze_damage(&img, &smap, ses, ss).ok();
+            let sha = do_hash.then(|| compute_sha256(&img).ok()).flatten();
+            let _ = write_report_file(&rp, &img, &smap, &summary, &fp, dmg.as_ref(), sha.as_deref());
+            let _ = write_html_report(
+                &hp,
+                &img,
+                &smap,
+                &summary,
+                media.as_ref(),
+                &fp,
+                dmg.as_ref(),
+                sha.as_deref(),
+            );
+            if let Ok(mut s) = status_slot.lock() {
+                *s = format!("Rapport gemt: {}", hp.display());
+            }
+        });
     }
 
     fn eject_selected(&mut self) {
@@ -259,24 +396,27 @@ impl DiscReaperApp {
 
 impl eframe::App for DiscReaperApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_probe_result();
         apply_theme(ctx, self.theme);
         let p = self.theme.palette();
 
-        // Keep repainting smoothly while an engine job is running
         let running = self
             .snapshot
             .as_ref()
             .is_some_and(|s| !s.lock().unwrap().finished);
-        if running {
+        if self.was_running && !running {
+            self.was_running = false;
+            self.handle_dump_finished();
+        }
+        if running || self.probe_busy {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
 
-        // Top hardware control bar
         egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.colored_label(
                     p.accent,
-                    egui::RichText::new("■ DISCREAPER v0.3 // RAW SCSI LAB").strong().size(15.0),
+                    egui::RichText::new("■ DISCREAPER v0.4 // RAW SCSI LAB").strong().size(15.0),
                 );
                 ui.separator();
                 ui.label("DREV:");
@@ -294,22 +434,40 @@ impl eframe::App for DiscReaperApp {
                         self.selected_drive = d.clone();
                     }
                 }
-                if ui.button("PROBE").clicked() {
-                    self.run_probe();
+                if ui.add_enabled(!self.probe_busy, egui::Button::new("PROBE")).clicked() {
+                    self.start_probe_async();
                 }
                 if ui.button("EJECT").clicked() {
                     self.eject_selected();
+                }
+                ui.separator();
+                if self.elevated {
+                    ui.colored_label(p.good, "ADMIN ✓");
+                } else {
+                    ui.colored_label(p.warn, "⚠ IKKE ADMIN");
+                    if ui.button("Genstart som Admin").clicked() {
+                        if relaunch_as_admin().is_ok() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for th in [
                         RetroTheme::Win98Classic,
                         RetroTheme::AmberTerminal,
                         RetroTheme::CrtPhosphor,
+                        RetroTheme::DarkPro,
                     ] {
-                        let sel = self.theme == th;
-                        if ui.selectable_label(sel, th.label()).clicked() {
+                        if ui.selectable_label(self.theme == th, th.label()).clicked() {
                             self.theme = th;
+                            self.cfg.theme = th.as_key().into();
+                            self.cfg.save();
                         }
+                    }
+                    let bell = if self.cfg.beep_enabled { "🔔" } else { "🔕" };
+                    if ui.button(bell).on_hover_text("Lydsignal til/fra").clicked() {
+                        self.cfg.beep_enabled = !self.cfg.beep_enabled;
+                        self.cfg.save();
                     }
                 });
             });
@@ -320,13 +478,13 @@ impl eframe::App for DiscReaperApp {
                 ui.selectable_value(&mut self.tab, ActiveTab::CarveMerge, "4. CARVE & MERGE");
                 ui.selectable_value(&mut self.tab, ActiveTab::Batch, "5. STAK / BATCH");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    draw_led(ui, "ACTIVITY", p.accent, running);
+                    draw_led(ui, "ACTIVITY", p.accent, running || self.probe_busy);
                 });
             });
         });
 
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
-            ActiveTab::ProbeDump => self.render_probe_dump_tab(ui, p),
+            ActiveTab::ProbeDump => render_probe_dump_tab(self, ui, p),
             ActiveTab::Monitor => self.render_monitor_tab(ui, p, ctx.input(|i| i.time)),
             ActiveTab::FilesRescue => {
                 if let Some(target) = render_files_tab(ui, &mut self.extra, p) {
@@ -340,138 +498,8 @@ impl eframe::App for DiscReaperApp {
 }
 
 impl DiscReaperApp {
-    fn render_probe_dump_tab(&mut self, ui: &mut egui::Ui, p: crate::gui::theme::Palette) {
-        retro_frame(p).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .button(egui::RichText::new("🔍 PROBE SKIVE").color(p.accent).strong())
-                    .clicked()
-                {
-                    self.run_probe();
-                }
-                ui.colored_label(p.muted, &self.probe_status);
-            });
-            if let Some(pr) = &self.probe {
-                ui.separator();
-                ui.columns(2, |cols| {
-                    cols[0].label(format!("Drev:       {}", pr.info.inquiry.display_name()));
-                    cols[0].label(format!("Profil:     {}", pr.info.profile));
-                    cols[0].label(format!(
-                        "C2-fejl:    {}",
-                        if pr.info.capabilities.c2_pointers_supported { "JA ✓" } else { "Nej" }
-                    ));
-                    cols[0].label(format!(
-                        "Sektorer:   {} ({})",
-                        pr.info.total_sectors, pr.info.capacity_source
-                    ));
-                    cols[0].label(format!("Fingerprint: {}", pr.fingerprint));
-                    if let Some(m) = &pr.media_id {
-                        let rc = match m.risk {
-                            ArchivalRisk::HighQuality => p.good,
-                            ArchivalRisk::HighRotRisk => p.err,
-                            _ => p.warn,
-                        };
-                        cols[0].colored_label(
-                            rc,
-                            format!("Media ID:   {} — {} ({})", m.code, m.manufacturer, m.risk.label()),
-                        );
-                    }
-
-                    cols[1].label(format!("Filsystem:  {}", pr.scan.filesystem));
-                    cols[1].label(format!("Disknavn:   {}", pr.scan.volume_label));
-                    cols[1].label(format!(
-                        "Indhold:    {} foto | {} video | {} kryp | {} ark | {} mus | {} andet",
-                        pr.scan.photo_count,
-                        pr.scan.video_count,
-                        pr.scan.encrypted_count,
-                        pr.scan.archive_count,
-                        pr.scan.audio_count,
-                        pr.scan.other_count
-                    ));
-                    if !pr.scan.top_extensions.is_empty() {
-                        let exts: Vec<String> = pr
-                            .scan
-                            .top_extensions
-                            .iter()
-                            .take(6)
-                            .map(|(e, c)| format!("{e}({c})"))
-                            .collect();
-                        cols[1].label(format!("Filtyper:   {}", exts.join(" ")));
-                    }
-                    let vc = match pr.scan.verdict {
-                        ContentVerdict::DumpMedia => p.good,
-                        ContentVerdict::EncryptedOrArchive => p.accent,
-                        ContentVerdict::SkipMusic => p.warn,
-                        _ => p.muted,
-                    };
-                    cols[1].colored_label(
-                        vc,
-                        egui::RichText::new(format!("DOM: {}", pr.scan.verdict.label())).strong(),
-                    );
-                    for hit in pr.scan.crypto_hits.iter().take(2) {
-                        cols[1].colored_label(p.warn, format!("! {hit}"));
-                    }
-                    cols[1].label(format!("Session LBA: {}", pr.session_start));
-                });
-            }
-        });
-
-        ui.add_space(8.0);
-        retro_frame(p).show(ui, |ui| {
-            ui.heading("DUMP KONFIGURATION");
-            ui.horizontal(|ui| {
-                ui.label("Output:");
-                ui.add(egui::TextEdit::singleline(&mut self.output_path).desired_width(420.0));
-                if ui.button("Gem som...").clicked() {
-                    if let Some(f) = rfd::FileDialog::new()
-                        .add_filter("ISO / BIN", &["iso", "bin"])
-                        .save_file()
-                    {
-                        self.output_path = f.to_string_lossy().to_string();
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Tilstand:");
-                ui.radio_value(&mut self.mode_idx, 0, "Auto");
-                ui.radio_value(&mut self.mode_idx, 1, "Data 2048B");
-                ui.radio_value(&mut self.mode_idx, 2, "Raw 2352B");
-                ui.radio_value(&mut self.mode_idx, 3, "Raw 2352B+C2");
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.fast_only, "Hurtig dump (skip fejl)");
-                ui.checkbox(&mut self.outer_first, "Yderkant først");
-                ui.checkbox(&mut self.speed_sweep, "Per-sektor fart-sweep");
-                ui.checkbox(&mut self.salvage_raw, "Raw salvage");
-                ui.checkbox(&mut self.infinite, "∞ Hammer");
-            });
-            ui.horizontal(|ui| {
-                ui.label("Hammer-runder:");
-                ui.add(egui::DragValue::new(&mut self.retries).range(1..=200));
-                ui.label("  Smart stop (tomme runder):");
-                ui.add(egui::DragValue::new(&mut self.stop_after_stale).range(0..=50));
-                ui.label("  Kølepause (sek):");
-                ui.add(egui::DragValue::new(&mut self.cooldown_secs).range(0..=120));
-            });
-            ui.add_space(6.0);
-            if ui
-                .button(
-                    egui::RichText::new("▶ START DIREKTE DUMP")
-                        .color(p.accent)
-                        .strong()
-                        .size(15.0),
-                )
-                .clicked()
-                && !self.output_path.is_empty()
-            {
-                self.start_dump(None);
-            }
-        });
-    }
-
-    fn render_monitor_tab(&mut self, ui: &mut egui::Ui, p: crate::gui::theme::Palette, now: f64) {
+    fn render_monitor_tab(&mut self, ui: &mut egui::Ui, p: theme::Palette, now: f64) {
         let snap = self.snapshot.as_ref().map(|s| s.lock().unwrap().clone());
-
         retro_frame(p).show(ui, |ui| {
             if let Some(ref s) = snap {
                 let pct = s.stats.recovered_pct();
@@ -517,7 +545,6 @@ impl DiscReaperApp {
                 });
                 draw_disc_visualizer(ui, snap.as_ref(), p, self.matrix_mode, now);
             });
-
             retro_frame(p).show(&mut cols[1], |ui| {
                 ui.strong("KONTROL-DECK");
                 ui.horizontal_wrapped(|ui| {
@@ -534,10 +561,24 @@ impl DiscReaperApp {
                         }
                     }
                 });
-                if snap.as_ref().is_some_and(|s| s.finished) && !self.output_path.is_empty() {
-                    if ui.button("→ Åbn i FILER & RESCUE").clicked() {
-                        self.extra.load_image_for_rescue(PathBuf::from(&self.output_path));
-                        self.tab = ActiveTab::FilesRescue;
+                if snap.as_ref().is_some_and(|s| s.finished) {
+                    ui.horizontal(|ui| {
+                        if let Some(ref img) = self.last_dump_image {
+                            if ui.button("→ Åbn i FILER & RESCUE").clicked() {
+                                self.extra.load_image_for_rescue(img.clone());
+                                self.tab = ActiveTab::FilesRescue;
+                            }
+                        }
+                        if let Some(ref hp) = self.last_dump_html {
+                            if hp.exists() && ui.button("🌐 Åbn HTML Rapport").clicked() {
+                                open_in_explorer(&hp.to_string_lossy());
+                            }
+                        }
+                    });
+                    if let Ok(st) = self.post_dump_status.lock() {
+                        if !st.is_empty() {
+                            ui.colored_label(p.good, st.as_str());
+                        }
                     }
                 }
                 ui.separator();
@@ -563,11 +604,13 @@ impl DiscReaperApp {
     }
 }
 
+pub use tabs_extra::guess_sector_size as guess_sector_size_pub;
+
 pub fn launch_gui() -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1120.0, 720.0])
-            .with_min_inner_size([860.0, 560.0]),
+            .with_inner_size([1160.0, 760.0])
+            .with_min_inner_size([880.0, 580.0]),
         ..Default::default()
     };
     eframe::run_native(

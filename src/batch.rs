@@ -43,7 +43,7 @@ pub struct BatchOptions {
 }
 
 /// Scans `out_dir` for existing `.map` files and indexes `# fingerprint:` for auto-resume.
-fn index_existing_maps(out_dir: &Path) -> HashMap<String, (PathBuf, PathBuf)> {
+pub fn index_existing_maps(out_dir: &Path) -> HashMap<String, (PathBuf, PathBuf)> {
     let mut index = HashMap::new();
     let Ok(entries) = fs::read_dir(out_dir) else {
         return index;
@@ -204,6 +204,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
                 &opts.out_dir,
                 &format!("SKIP fp={fingerprint} label='{}' reason='{}'", scan.volume_label, scan.verdict_reason),
             );
+            crate::sys_win::play_retro_beep(false);
             let _ = mmc.start_stop_unit(true);
             wait_for_disc_removed(&dev);
             continue;
@@ -332,6 +333,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
             fp_index.insert(fingerprint, (image_path, map_path));
         }
 
+        crate::sys_win::play_retro_beep(true);
         if let Ok(transport) = SptiTransport::open(&dev) {
             let mut mmc_eject = MmcDrive::new(transport);
             let _ = mmc_eject.start_stop_unit(true);

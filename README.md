@@ -2,9 +2,10 @@
 
 Hardcore Windows raw SCSI/SPTI direkte CD/DVD-læser og professionelt redningsværktøj i Rust — med **Retro Hardware-Lab GUI**, live terminal TUI, File Carver, Multi-Drive Merge og CD Mode-1 EDC-verificering.
 
-## Retro GUI (`discreaper.exe` uden argumenter eller `discreaper.exe gui`)
+## GUI (`discreaper.exe` uden argumenter eller `discreaper.exe gui`)
 
-Vælg mellem 3 autentiske temaer i toppen: **`CRT GREEN`**, **`AMBER`** og **`WIN98`**:
+Vælg mellem 4 temaer i toppen: **`DARK`** (standard dark mode), **`CRT GREEN`**, **`AMBER`** og **`WIN98`**:
+- **Admin-indikator + ét-klik elevation**, **husket konfiguration** (`%APPDATA%\DiscReaper\config.ini`), **diskplads-tjek**, **dublet-/allerede-dumpet advarsel** (via fingerprint), **lydsignal når færdig** (`🔔`), **non-blocking async probe**, **fil-liste før dump** og **automatisk TXT + HTML-rapport**.
 - **1. PROBE & DUMP**: Raw SCSI probe, Media ID/disc-rot diagnose, billeder/video/musik-tjek, fast dump, yderkant-først, per-sektor fart-sweep og kølepause.
 - **2. LIVE MONITOR**: Live **cirkulært optisk skivekort** (skiftbar til 2D Matrix) med animeret cyan laserhoved, segmenteret progressbar, kontrol-deck og SCSI Sense-konsol.
 - **3. FILER & RESCUE**: Indlæs `.iso/.bin`, filtrér & søg, mount/åbn i Stifinder, markér besk. billeder/video, kør kirurgisk redning, udpak filer direkte eller åbn den interaktive HTML-rapport.
