@@ -287,6 +287,15 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
                 sha.as_deref(),
             );
             println!("Rapporter gemt: {} + {}", rp.display(), hp.display());
+            let adv = crate::advisor::build_advice(
+                final_map.stats(),
+                dmg.as_ref(),
+                a.fast,
+                0,
+                &a.drive,
+                &a.output,
+            );
+            crate::advisor::print_cli_advice(&adv);
         }
     }
 
@@ -467,6 +476,15 @@ pub fn cmd_rescue(
             updated.as_ref(),
             hash.as_deref(),
         );
+        let adv = crate::advisor::build_advice(
+            final_map.stats(),
+            updated.as_ref(),
+            false,
+            0,
+            &drive,
+            &image,
+        );
+        crate::advisor::print_cli_advice(&adv);
     }
     if mount_after && sector_size == 2048 {
         if let Ok(Some(d)) = mount_iso(&image) {

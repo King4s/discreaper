@@ -1,4 +1,5 @@
 mod disc_viz;
+mod tab_monitor;
 mod tab_probe;
 mod tabs_extra;
 mod theme;
@@ -13,29 +14,29 @@ use std::time::Duration;
 use anyhow::Result;
 use eframe::egui;
 
+use crate::advisor::{build_advice, NextStepAdvice};
 use crate::batch::index_existing_maps;
 use crate::config::AppConfig;
 use crate::disc::{generate_cue_sheet, probe_disc, DiscInfo, ReadMode, RequestedMode};
-use crate::engine::{EngineCommand, EngineConfig, EngineSnapshot, LogLevel, RescueEngine};
+use crate::engine::{EngineCommand, EngineConfig, EngineSnapshot, RescueEngine};
 use crate::fs_probe::{compute_disc_fingerprint, scan_content, ContentScan, DriveSectorReader};
-use crate::gui::disc_viz::draw_disc_visualizer;
+use crate::gui::tab_monitor::render_monitor_tab;
 use crate::gui::tab_probe::render_probe_dump_tab;
 use crate::gui::tabs_extra::{
     guess_sector_size, render_batch_tab, render_carve_merge_tab, render_files_tab, ExtraTabsState,
 };
-use crate::gui::theme::{apply_theme, draw_led, retro_frame, retro_progress_bar, RetroTheme};
+use crate::gui::theme::{apply_theme, draw_led, RetroTheme};
 use crate::html_report::write_html_report;
 use crate::mapfile::SectorMap;
-use crate::report::{analyze_damage, compute_sha256, open_in_explorer, write_report_file};
+use crate::report::{analyze_damage, compute_sha256, write_report_file, DamageReport};
 use crate::scsi::media_id::{probe_media_id, MediaIdentity};
 use crate::scsi::mmc::MmcDrive;
 use crate::scsi::normalize_drive_path;
 use crate::scsi::spti::{enumerate_optical_drives, SptiTransport};
 use crate::sys_win::{is_elevated, play_retro_beep, relaunch_as_admin};
-use crate::tui::format_duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveTab {
+pub(super) enum ActiveTab {
     ProbeDump,
     Monitor,
     FilesRescue,
@@ -56,9 +57,9 @@ pub(super) struct DiscReaperApp {
     pub theme: RetroTheme,
     pub cfg: AppConfig,
     elevated: bool,
-    tab: ActiveTab,
+    pub tab: ActiveTab,
     drives: Vec<String>,
-    selected_drive: String,
+    pub selected_drive: String,
 
     // Async probe state
     pub probe: Option<ProbeResult>,
@@ -72,21 +73,24 @@ pub(super) struct DiscReaperApp {
     // Dump settings
     pub output_path: String,
     pub mode_idx: usize,
-    last_dump_image: Option<PathBuf>,
+    pub last_dump_image: Option<PathBuf>,
     last_dump_session: u64,
     last_dump_summary: String,
     last_dump_media: Option<MediaIdentity>,
     last_dump_fp: String,
-    last_dump_html: Option<PathBuf>,
-    post_dump_status: Arc<Mutex<String>>,
+    last_dump_fast: bool,
+    pub last_dump_html: Option<PathBuf>,
+    pub last_dump_damage: Arc<Mutex<Option<DamageReport>>>,
+    pub last_dump_advice: Arc<Mutex<Option<NextStepAdvice>>>,
+    pub post_dump_status: Arc<Mutex<String>>,
     was_running: bool,
 
     // Live worker state
-    snapshot: Option<Arc<Mutex<EngineSnapshot>>>,
-    cmd_tx: Option<Sender<EngineCommand>>,
-    matrix_mode: bool,
+    pub snapshot: Option<Arc<Mutex<EngineSnapshot>>>,
+    pub cmd_tx: Option<Sender<EngineCommand>>,
+    pub matrix_mode: bool,
 
-    extra: ExtraTabsState,
+    pub extra: ExtraTabsState,
 }
 
 impl DiscReaperApp {
@@ -120,7 +124,10 @@ impl DiscReaperApp {
             last_dump_summary: String::new(),
             last_dump_media: None,
             last_dump_fp: String::new(),
+            last_dump_fast: true,
             last_dump_html: None,
+            last_dump_damage: Arc::new(Mutex::new(None)),
+            last_dump_advice: Arc::new(Mutex::new(None)),
             post_dump_status: Arc::new(Mutex::new(String::new())),
             was_running: false,
             snapshot: None,
@@ -290,7 +297,10 @@ impl DiscReaperApp {
         self.last_dump_summary = format!("{} ({})", info.inquiry.display_name(), info.profile);
         self.last_dump_media = media_id;
         self.last_dump_fp = fp.clone();
+        self.last_dump_fast = fast_flag;
         self.last_dump_html = None;
+        if let Ok(mut d) = self.last_dump_damage.lock() { *d = None; }
+        if let Ok(mut a) = self.last_dump_advice.lock() { *a = None; }
         if let Ok(mut st) = self.post_dump_status.lock() {
             st.clear();
         }
@@ -340,24 +350,33 @@ impl DiscReaperApp {
         if self.cfg.beep_enabled {
             play_retro_beep(true);
         }
-        if !self.cfg.auto_report {
-            return;
-        }
         let Some(img) = self.last_dump_image.clone() else {
             return;
         };
         let mp = PathBuf::from(format!("{}.map", img.display()));
         let rp = PathBuf::from(format!("{}.report.txt", img.display()));
         let hp = PathBuf::from(format!("{}.report.html", img.display()));
-        self.last_dump_html = Some(hp.clone());
+        let do_report = self.cfg.auto_report;
+        if do_report {
+            self.last_dump_html = Some(hp.clone());
+        }
         let ses = self.last_dump_session;
         let summary = self.last_dump_summary.clone();
         let media = self.last_dump_media.clone();
         let fp = self.last_dump_fp.clone();
         let do_hash = self.cfg.auto_hash;
+        let fast_only = self.last_dump_fast;
+        let drv = self.selected_drive.clone();
+        let css_alerts = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.lock().ok().map(|g| g.css_alerts))
+            .unwrap_or(0);
+        let dmg_slot = self.last_dump_damage.clone();
+        let adv_slot = self.last_dump_advice.clone();
         let status_slot = self.post_dump_status.clone();
         if let Ok(mut s) = status_slot.lock() {
-            *s = "Genererer TXT + HTML rapport...".into();
+            *s = "Analyserer resultat & bygger forslag til næste skridt...".into();
         }
         thread::spawn(move || {
             let ss = guess_sector_size(&img);
@@ -365,25 +384,36 @@ impl DiscReaperApp {
                 return;
             };
             let dmg = analyze_damage(&img, &smap, ses, ss).ok();
-            let sha = do_hash.then(|| compute_sha256(&img).ok()).flatten();
-            let _ = write_report_file(&rp, &img, &smap, &summary, &fp, dmg.as_ref(), sha.as_deref());
-            let _ = write_html_report(
-                &hp,
-                &img,
-                &smap,
-                &summary,
-                media.as_ref(),
-                &fp,
-                dmg.as_ref(),
-                sha.as_deref(),
-            );
-            if let Ok(mut s) = status_slot.lock() {
-                *s = format!("Rapport gemt: {}", hp.display());
+            let adv = build_advice(smap.stats(), dmg.as_ref(), fast_only, css_alerts, &drv, &img);
+            if let Ok(mut g) = dmg_slot.lock() {
+                *g = dmg.clone();
+            }
+            if let Ok(mut g) = adv_slot.lock() {
+                *g = Some(adv);
+            }
+            if do_report {
+                let sha = do_hash.then(|| compute_sha256(&img).ok()).flatten();
+                let _ = write_report_file(&rp, &img, &smap, &summary, &fp, dmg.as_ref(), sha.as_deref());
+                let _ = write_html_report(
+                    &hp,
+                    &img,
+                    &smap,
+                    &summary,
+                    media.as_ref(),
+                    &fp,
+                    dmg.as_ref(),
+                    sha.as_deref(),
+                );
+                if let Ok(mut s) = status_slot.lock() {
+                    *s = format!("Rapport gemt: {}", hp.display());
+                }
+            } else if let Ok(mut s) = status_slot.lock() {
+                s.clear();
             }
         });
     }
 
-    fn eject_selected(&mut self) {
+    pub(super) fn eject_selected(&mut self) {
         if let Ok(dev) = normalize_drive_path(&self.selected_drive) {
             if let Ok(t) = SptiTransport::open(&dev) {
                 let mut m = MmcDrive::new(t);
@@ -485,7 +515,7 @@ impl eframe::App for DiscReaperApp {
 
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             ActiveTab::ProbeDump => render_probe_dump_tab(self, ui, p),
-            ActiveTab::Monitor => self.render_monitor_tab(ui, p, ctx.input(|i| i.time)),
+            ActiveTab::Monitor => render_monitor_tab(self, ui, p, ctx.input(|i| i.time)),
             ActiveTab::FilesRescue => {
                 if let Some(target) = render_files_tab(ui, &mut self.extra, p) {
                     self.start_dump(Some(target));
@@ -493,113 +523,6 @@ impl eframe::App for DiscReaperApp {
             }
             ActiveTab::CarveMerge => render_carve_merge_tab(ui, &mut self.extra, p),
             ActiveTab::Batch => render_batch_tab(ui, &mut self.extra, &self.selected_drive, p),
-        });
-    }
-}
-
-impl DiscReaperApp {
-    fn render_monitor_tab(&mut self, ui: &mut egui::Ui, p: theme::Palette, now: f64) {
-        let snap = self.snapshot.as_ref().map(|s| s.lock().unwrap().clone());
-        retro_frame(p).show(ui, |ui| {
-            if let Some(ref s) = snap {
-                let pct = s.stats.recovered_pct();
-                retro_progress_bar(
-                    ui,
-                    pct,
-                    p,
-                    &format!(
-                        "{}  |  {:.3}%  |  LBA {}/{}  |  {:.2} MB/s  |  {}",
-                        s.phase.name(),
-                        pct,
-                        s.current_lba,
-                        s.stats.total,
-                        s.instant_mb_s,
-                        s.speed_label
-                    ),
-                );
-                ui.horizontal(|ui| {
-                    ui.colored_label(p.good, format!("+God: {}", s.stats.finished));
-                    ui.colored_label(p.err, format!(" -Dårlig: {}", s.stats.bad));
-                    ui.colored_label(p.muted, format!(" ?Uprøvet: {}", s.stats.untried));
-                    ui.colored_label(p.trim, format!(" *Trim: {}", s.stats.non_trimmed));
-                    ui.colored_label(p.scrape, format!(" /Scrape: {}", s.stats.non_scraped));
-                    ui.label(format!(
-                        " | Runde: {} | C2: {} | RST: {} | Tid: {}",
-                        s.pass_count,
-                        s.c2_error_sectors,
-                        s.usb_resets,
-                        format_duration(s.elapsed_secs)
-                    ));
-                });
-            } else {
-                ui.label("Ingen dump startet endnu.");
-            }
-        });
-
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            retro_frame(p).show(&mut cols[0], |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong("OPTISK SKIVEKORT");
-                    ui.checkbox(&mut self.matrix_mode, "2D Matrix");
-                });
-                draw_disc_visualizer(ui, snap.as_ref(), p, self.matrix_mode, now);
-            });
-            retro_frame(p).show(&mut cols[1], |ui| {
-                ui.strong("KONTROL-DECK");
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(tx) = &self.cmd_tx {
-                        if ui.button("Pause").clicked() { let _ = tx.send(EngineCommand::PauseToggle); }
-                        if ui.button("Hastighed").clicked() { let _ = tx.send(EngineCommand::CycleSpeed); }
-                        if ui.button("Retning").clicked() { let _ = tx.send(EngineCommand::FlipDirection); }
-                        if ui.button("Næste fase").clicked() { let _ = tx.send(EngineCommand::NextPhase); }
-                        if ui.button("Re-Seek").clicked() { let _ = tx.send(EngineCommand::ForceReseek); }
-                        if ui.button("Kalibrer laser").clicked() { let _ = tx.send(EngineCommand::RecalibrateLaser); }
-                        if ui.button("Eject").clicked() { let _ = tx.send(EngineCommand::EjectToggle); }
-                        if ui.button(egui::RichText::new("Gem & Stop").color(p.err)).clicked() {
-                            let _ = tx.send(EngineCommand::Quit);
-                        }
-                    }
-                });
-                if snap.as_ref().is_some_and(|s| s.finished) {
-                    ui.horizontal(|ui| {
-                        if let Some(ref img) = self.last_dump_image {
-                            if ui.button("→ Åbn i FILER & RESCUE").clicked() {
-                                self.extra.load_image_for_rescue(img.clone());
-                                self.tab = ActiveTab::FilesRescue;
-                            }
-                        }
-                        if let Some(ref hp) = self.last_dump_html {
-                            if hp.exists() && ui.button("🌐 Åbn HTML Rapport").clicked() {
-                                open_in_explorer(&hp.to_string_lossy());
-                            }
-                        }
-                    });
-                    if let Ok(st) = self.post_dump_status.lock() {
-                        if !st.is_empty() {
-                            ui.colored_label(p.good, st.as_str());
-                        }
-                    }
-                }
-                ui.separator();
-                ui.strong("SCSI SENSE KONSOL");
-                egui::ScrollArea::vertical().stick_to_bottom(true).max_height(260.0).show(ui, |ui| {
-                    if let Some(ref s) = snap {
-                        for entry in &s.logs {
-                            let col = match entry.level {
-                                LogLevel::Info => p.muted,
-                                LogLevel::Ok => p.good,
-                                LogLevel::Warn => p.warn,
-                                LogLevel::Error => p.err,
-                            };
-                            ui.colored_label(
-                                col,
-                                format!("[{}] {}", format_duration(entry.elapsed_secs), entry.message),
-                            );
-                        }
-                    }
-                });
-            });
         });
     }
 }

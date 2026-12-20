@@ -1,3 +1,4 @@
+mod advisor;
 mod batch;
 mod carver;
 mod cd_ecc;
