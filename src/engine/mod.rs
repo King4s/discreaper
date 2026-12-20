@@ -14,7 +14,7 @@ use crate::mapfile::{HeatmapBucket, MapStats, SectorMap};
 use crate::scsi::mmc::{MmcDrive, C2_POINTER_SIZE, RAW_CD_SECTOR_SIZE};
 use crate::scsi::{ScsiError, ScsiTransport, SenseClass};
 
-const SPEED_CYCLE: [Option<u16>; 5] = [Some(4), Some(2), Some(8), Some(1), None]; // None = max
+const SPEED_CYCLE: [Option<u16>; 6] = [Some(4), Some(2), Some(8), Some(1), Some(16), None]; // None = max
 const MAX_LOG_LINES: usize = 200;
 const HEATMAP_BUCKETS: usize = 1600;
 const MAP_SAVE_INTERVAL: Duration = Duration::from_secs(5);
@@ -74,6 +74,7 @@ pub enum EngineCommand {
     FlipDirection,
     NextPhase,
     ForceReseek,
+    RecalibrateLaser,
     EjectToggle,
     Quit,
 }
@@ -87,6 +88,8 @@ pub struct EngineConfig {
     pub mode: ReadMode,
     pub image_path: PathBuf,
     pub map_path: PathBuf,
+    pub fingerprint: String,
+    pub session_start_lba: u64,
     pub chunk_sectors: u32,
     pub skip_sectors: u64,
     pub max_skip_sectors: u64,
@@ -98,6 +101,10 @@ pub struct EngineConfig {
     pub initial_speed_mult: Option<u16>,
     pub capacity_is_estimated: bool,
     pub tune_error_recovery: bool,
+    pub fast_only: bool,
+    pub stop_after_stale: Option<u32>,
+    pub per_sector_speed_sweep: bool,
+    pub target_ranges: Option<Vec<(u64, u64)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +199,7 @@ pub struct RescueEngine<T: ScsiTransport> {
     force_reseek_requested: bool,
     speed_idx: usize,
     current_speed: Option<u16>,
+    winning_speed: Option<Option<u16>>,
     c2_error_sectors: u64,
     css_alerts: u64,
     usb_resets: u64,
@@ -246,6 +254,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
             skip_phase_requested: false,
             force_reseek_requested: false,
             speed_idx: 0,
+            winning_speed: None,
             c2_error_sectors: 0,
             css_alerts: 0,
             usb_resets: 0,
@@ -256,6 +265,9 @@ impl<T: ScsiTransport> RescueEngine<T> {
         };
         engine.map.meta.mode = engine.cfg.mode.label().to_string();
         engine.map.meta.drive_model = engine.cfg.drive_model.clone();
+        if !engine.cfg.fingerprint.is_empty() {
+            engine.map.meta.fingerprint = engine.cfg.fingerprint.clone();
+        }
         Ok(engine)
     }
 
@@ -284,20 +296,30 @@ impl<T: ScsiTransport> RescueEngine<T> {
         }
         self.publish_snapshot(true);
 
+        if self.cfg.fast_only && !self.quit_requested {
+            self.ensure_metadata_readable();
+        }
         if !self.quit_requested {
             self.run_copy_phase();
         }
-        if !self.quit_requested {
-            self.run_trim_phase();
-        }
-        if !self.quit_requested {
-            self.run_scrape_phase();
-        }
-        if !self.quit_requested {
-            self.run_hammer_phase();
-        }
-        if !self.quit_requested && self.cfg.salvage_raw && !self.cfg.mode.is_raw_cd() {
-            self.run_raw_salvage_phase();
+        if !self.cfg.fast_only {
+            if !self.quit_requested {
+                self.run_trim_phase();
+            }
+            if !self.quit_requested {
+                self.run_scrape_phase();
+            }
+            if !self.quit_requested {
+                self.run_hammer_phase();
+            }
+            if !self.quit_requested && self.cfg.salvage_raw && !self.cfg.mode.is_raw_cd() {
+                self.run_raw_salvage_phase();
+            }
+        } else if !self.quit_requested {
+            self.log(
+                LogLevel::Info,
+                "Fast-dump færdig — sprængte Trim/Scrape/Hammer over (klar til mount/gennemsyn).",
+            );
         }
 
         if !self.quit_requested {
@@ -436,11 +458,28 @@ impl<T: ScsiTransport> RescueEngine<T> {
 
     fn apply_speed(&mut self, mult: Option<u16>) {
         self.current_speed = mult;
-        let kbps = match mult {
-            Some(m) => self.cfg.disc_family.speed_1x_kbps().saturating_mul(m),
-            None => 0xFFFF,
-        };
-        let _ = self.drive.set_cd_speed(kbps);
+        let kbps = mult.map(|m| self.cfg.disc_family.speed_1x_kbps().saturating_mul(m));
+        self.drive.set_read_speed_both(kbps);
+    }
+
+    fn recalibrate_drive_laser(&mut self) {
+        self.status_banner = Some("Kalibrerer laser (spin down/up)...".into());
+        self.log(
+            LogLevel::Info,
+            "Genkalibrerer laser/servo (spin down → spin up) for gammelt/ridset medie...",
+        );
+        self.publish_snapshot(true);
+        match self.drive.recalibrate_laser() {
+            Ok(()) => {
+                let _ = wait_until_ready(&mut self.drive, Duration::from_secs(12));
+                self.apply_speed(self.current_speed);
+                self.log(LogLevel::Ok, "Laser genkalibreret!");
+            }
+            Err(e) => {
+                self.log(LogLevel::Warn, format!("Laser-kalibrering fejlede: {e}"));
+            }
+        }
+        self.status_banner = None;
     }
 
     fn enter_phase(&mut self, phase: Phase) {
@@ -492,6 +531,9 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.force_reseek_requested = true;
                     self.perform_laser_reseek(self.current_lba);
                     self.log(LogLevel::Info, "Manuel laser re-seek udført.");
+                }
+                EngineCommand::RecalibrateLaser => {
+                    self.recalibrate_drive_laser();
                 }
                 EngineCommand::EjectToggle => {
                     let res = self.drive.start_stop_unit(true);

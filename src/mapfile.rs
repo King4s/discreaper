@@ -97,6 +97,7 @@ pub struct HeatmapBucket {
 pub struct MapMetadata {
     pub mode: String,
     pub drive_model: String,
+    pub fingerprint: String,
     pub pass_count: u32,
     pub current_pos_lba: u64,
     pub current_phase: char,
@@ -137,6 +138,7 @@ impl SectorMap {
         self.total_sectors
     }
 
+    #[allow(dead_code)]
     pub fn sector_size(&self) -> u64 {
         self.sector_size
     }
@@ -334,6 +336,35 @@ impl SectorMap {
         s
     }
 
+    /// Counts sector states overlapping `[start, start + len)`.
+    pub fn count_states_in_range(&self, start: u64, len: u64) -> MapStats {
+        let end = start.saturating_add(len).min(self.total_sectors);
+        let mut s = MapStats {
+            total: end.saturating_sub(start),
+            ..Default::default()
+        };
+        if s.total == 0 {
+            return s;
+        }
+        for ext in &self.extents {
+            if ext.end() <= start {
+                continue;
+            }
+            if ext.start >= end {
+                break;
+            }
+            let ov = ext.end().min(end) - ext.start.max(start);
+            match ext.state {
+                SectorState::Finished => s.finished += ov,
+                SectorState::Untried => s.untried += ov,
+                SectorState::NonTrimmed => s.non_trimmed += ov,
+                SectorState::NonScraped => s.non_scraped += ov,
+                SectorState::Bad => s.bad += ov,
+            }
+        }
+        s
+    }
+
     /// Downsamples the entire sector map into `buckets` cells for the TUI heatmap.
     pub fn heatmap(&self, buckets: usize) -> Vec<HeatmapBucket> {
         if buckets == 0 || self.total_sectors == 0 {
@@ -399,6 +430,9 @@ impl SectorMap {
         }
         if !self.meta.drive_model.is_empty() {
             content.push_str(&format!("# drive_model: {}\n", self.meta.drive_model));
+        }
+        if !self.meta.fingerprint.is_empty() {
+            content.push_str(&format!("# fingerprint: {}\n", self.meta.fingerprint));
         }
         content.push_str(&format!("# pass_count: {}\n", self.meta.pass_count));
         content.push_str("# current_pos  current_status  current_pass\n");
@@ -467,6 +501,8 @@ impl SectorMap {
                     meta.mode = v.trim().to_string();
                 } else if let Some(v) = c.strip_prefix("drive_model:") {
                     meta.drive_model = v.trim().to_string();
+                } else if let Some(v) = c.strip_prefix("fingerprint:") {
+                    meta.fingerprint = v.trim().to_string();
                 } else if let Some(v) = c.strip_prefix("pass_count:") {
                     if let Ok(n) = v.trim().parse::<u32>() {
                         meta.pass_count = n;
@@ -546,6 +582,23 @@ impl SectorMap {
             meta,
         })
     }
+}
+
+/// Sorts and merges overlapping or adjacent `[start, end)` sector ranges.
+pub fn normalize_ranges(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    ranges.retain(|&(s, e)| e > s);
+    ranges.sort_unstable_by_key(|&(s, e)| (s, e));
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+    for (s, e) in ranges {
+        if let Some(last) = out.last_mut() {
+            if s <= last.1 {
+                last.1 = last.1.max(e);
+                continue;
+            }
+        }
+        out.push((s, e));
+    }
+    out
 }
 
 fn push_coalesced(vec: &mut Vec<Extent>, ext: Extent) {

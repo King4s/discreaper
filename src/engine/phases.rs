@@ -1,12 +1,104 @@
 use std::io::{Seek, SeekFrom, Write};
 
-use crate::disc::extract_cd_user_data_2048;
-use crate::engine::{format_speed_label, majority_vote_sector, LogLevel, Phase, ReadResult, RescueEngine, SPEED_CYCLE};
-use crate::mapfile::SectorState;
+use crate::disc::{extract_cd_user_data_2048, DiscFamily};
+use crate::engine::{
+    format_speed_label, majority_vote_sector, LogLevel, Phase, ReadResult, RescueEngine,
+    SPEED_CYCLE,
+};
+use crate::mapfile::{Extent, SectorState};
 use crate::scsi::mmc::RAW_CD_SECTOR_SIZE;
 use crate::scsi::{ScsiTransport, SenseClass};
 
 impl<T: ScsiTransport> RescueEngine<T> {
+    fn in_target(&self, lba: u64) -> bool {
+        match &self.cfg.target_ranges {
+            None => true,
+            Some(ranges) => ranges.iter().any(|&(s, e)| lba >= s && lba < e),
+        }
+    }
+
+    fn find_next_targeted_range(
+        &self,
+        states: &[SectorState],
+        from_lba: u64,
+        reverse: bool,
+    ) -> Option<Extent> {
+        let Some(ranges) = &self.cfg.target_ranges else {
+            return self.map.find_next_range(states, from_lba, reverse);
+        };
+        if !reverse {
+            let clamped = from_lba.min(self.map.total_sectors());
+            for ext in self.map.extents() {
+                if ext.end() <= clamped || !states.contains(&ext.state) {
+                    continue;
+                }
+                let es = ext.start.max(clamped);
+                let ee = ext.end();
+                for &(rs, re) in ranges {
+                    let s = es.max(rs);
+                    let e = ee.min(re);
+                    if e > s {
+                        return Some(Extent {
+                            start: s,
+                            len: e - s,
+                            state: ext.state,
+                        });
+                    }
+                }
+            }
+            None
+        } else {
+            let clamped = from_lba.min(self.map.total_sectors());
+            for ext in self.map.extents().iter().rev() {
+                if ext.start >= clamped || !states.contains(&ext.state) {
+                    continue;
+                }
+                let es = ext.start;
+                let ee = ext.end().min(clamped);
+                for &(rs, re) in ranges.iter().rev() {
+                    let s = es.max(rs);
+                    let e = ee.min(re);
+                    if e > s {
+                        return Some(Extent {
+                            start: s,
+                            len: e - s,
+                            state: ext.state,
+                        });
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    /// Priority-reads key filesystem headers so a fast ISO dump is immediately mountable/browsable.
+    pub(super) fn ensure_metadata_readable(&mut self) {
+        let total = self.map.total_sectors();
+        let mut ranges = vec![(0u64, 32u64.min(total))];
+        let ses = self.cfg.session_start_lba;
+        if ses > 0 && ses + 16 < total {
+            ranges.push((ses + 16, (ses + 32).min(total)));
+        }
+        if self.cfg.disc_family == DiscFamily::Dvd && 256 < total {
+            ranges.push((256, 260u64.min(total)));
+        }
+        for (start, end) in ranges {
+            for lba in start..end {
+                if self.quit_requested {
+                    return;
+                }
+                let st = self.map.count_states_in_range(lba, 1);
+                if st.finished > 0 {
+                    continue;
+                }
+                if let Ok(ReadResult::Good { c2_errors: 0 }) = self.read_sectors(lba, 1, false) {
+                    self.write_image_chunk(lba, 1);
+                    self.map.set_range(lba, 1, SectorState::Finished);
+                }
+            }
+        }
+    }
+
     pub(super) fn run_copy_phase(&mut self) {
         self.enter_phase(Phase::Copy);
         let chunk = self.cfg.chunk_sectors.max(1) as u64;
@@ -20,8 +112,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 break;
             }
             let Some(ext) = self
-                .map
-                .find_next_range(&[SectorState::Untried], cursor, self.reverse)
+                .find_next_targeted_range(&[SectorState::Untried], cursor, self.reverse)
                 .or_else(|| {
                     wrapped = true;
                     let restart = if self.reverse {
@@ -29,8 +120,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     } else {
                         0
                     };
-                    self.map
-                        .find_next_range(&[SectorState::Untried], restart, self.reverse)
+                    self.find_next_targeted_range(&[SectorState::Untried], restart, self.reverse)
                 })
             else {
                 break;
@@ -148,11 +238,9 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 break;
             }
             let Some(ext) = self
-                .map
-                .find_next_range(&[SectorState::NonTrimmed], cursor, false)
+                .find_next_targeted_range(&[SectorState::NonTrimmed], cursor, false)
                 .or_else(|| {
-                    self.map
-                        .find_next_range(&[SectorState::NonTrimmed], 0, false)
+                    self.find_next_targeted_range(&[SectorState::NonTrimmed], 0, false)
                 })
             else {
                 break;
@@ -246,16 +334,18 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 break;
             }
             let Some(ext) = self
-                .map
-                .find_next_range(&[SectorState::NonScraped], cursor, self.reverse)
+                .find_next_targeted_range(&[SectorState::NonScraped], cursor, self.reverse)
                 .or_else(|| {
                     let restart = if self.reverse {
                         self.map.total_sectors()
                     } else {
                         0
                     };
-                    self.map
-                        .find_next_range(&[SectorState::NonScraped], restart, self.reverse)
+                    self.find_next_targeted_range(
+                        &[SectorState::NonScraped],
+                        restart,
+                        self.reverse,
+                    )
                 })
             else {
                 break;
@@ -296,25 +386,54 @@ impl<T: ScsiTransport> RescueEngine<T> {
     }
 
     pub(super) fn run_hammer_phase(&mut self) {
-        if self.map.stats().bad == 0 {
+        let has_targeted_bad = self.map.extents().iter().any(|ext| {
+            ext.state == SectorState::Bad && (ext.start..ext.end()).any(|l| self.in_target(l))
+        });
+        if !has_targeted_bad {
             return;
         }
         self.enter_phase(Phase::Hammer);
         let mut pass: u32 = 0;
+        let mut stale_passes: u32 = 0;
+        let mut recalibrated_in_streak = false;
 
         while !self.quit_requested && !self.skip_phase_requested {
             if !self.cfg.infinite && pass >= self.cfg.retries {
                 break;
             }
-            if self.map.stats().bad == 0 {
-                self.log(LogLevel::Ok, "Alle dårlige sektorer reddet i Hammer!");
+            if let Some(max_stale) = self.cfg.stop_after_stale {
+                if stale_passes >= max_stale {
+                    self.log(
+                        LogLevel::Info,
+                        format!(
+                            "Smart stop: {stale_passes} runder i træk uden nye reddede sektorer."
+                        ),
+                    );
+                    break;
+                }
+            }
+
+            let mut targets: Vec<u64> = Vec::new();
+            for ext in self.map.extents() {
+                if ext.state == SectorState::Bad {
+                    for lba in ext.start..ext.end() {
+                        if self.in_target(lba) {
+                            targets.push(lba);
+                        }
+                    }
+                }
+            }
+            if targets.is_empty() {
+                self.log(LogLevel::Ok, "Alle udvalgte dårlige sektorer reddet i Hammer!");
                 break;
             }
 
             pass += 1;
             self.map.meta.pass_count = self.map.meta.pass_count.max(pass);
             self.reverse = pass % 2 == 0;
-            let spd = SPEED_CYCLE[((pass - 1) as usize) % SPEED_CYCLE.len()];
+            let spd = self
+                .winning_speed
+                .unwrap_or_else(|| SPEED_CYCLE[((pass - 1) as usize) % SPEED_CYCLE.len()]);
             self.apply_speed(spd);
             self.log(
                 LogLevel::Info,
@@ -330,19 +449,11 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 ),
             );
 
-            // Track visited LBAs in this pass by collecting current bad extents snapshot.
-            let mut targets: Vec<u64> = Vec::new();
-            for ext in self.map.extents() {
-                if ext.state == SectorState::Bad {
-                    for lba in ext.start..ext.end() {
-                        targets.push(lba);
-                    }
-                }
-            }
             if self.reverse {
                 targets.reverse();
             }
 
+            let mut recovered_in_pass = 0u64;
             for lba in targets {
                 self.poll_commands();
                 if self.quit_requested || self.skip_phase_requested {
@@ -351,31 +462,81 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 self.current_lba = lba;
                 self.perform_laser_reseek(lba);
 
-                if self.cfg.mode.includes_c2() {
-                    self.hammer_single_c2(lba);
-                } else {
-                    match self.read_sectors(lba, 1, true) {
-                        Ok(ReadResult::Good { .. }) => {
-                            self.write_image_chunk(lba, 1);
-                            self.map.set_range(lba, 1, SectorState::Finished);
-                            self.log(
-                                LogLevel::Ok,
-                                format!("HAMMER REDNING! LBA {lba} (runde {pass})"),
-                            );
-                        }
-                        Err(e) => {
-                            self.log_scsi_err(lba, &e);
-                            let _ = self.handle_transport_recovery(&e);
-                        }
-                    }
+                if self.hammer_sector(lba, pass, spd) {
+                    recovered_in_pass += 1;
                 }
                 self.maintenance_tick();
+            }
+
+            if recovered_in_pass > 0 {
+                stale_passes = 0;
+                recalibrated_in_streak = false;
+            } else {
+                stale_passes += 1;
+                if !recalibrated_in_streak && !self.quit_requested && !self.skip_phase_requested {
+                    self.recalibrate_drive_laser();
+                    recalibrated_in_streak = true;
+                }
             }
             self.save_map_now();
         }
     }
 
-    fn hammer_single_c2(&mut self, lba: u64) {
+    fn hammer_sector(&mut self, lba: u64, pass: u32, base_speed: Option<u16>) -> bool {
+        let mut sweep: Vec<Option<u16>> = Vec::with_capacity(SPEED_CYCLE.len());
+        sweep.push(base_speed);
+        if self.cfg.per_sector_speed_sweep {
+            if let Some(win) = self.winning_speed {
+                if win != base_speed {
+                    sweep.push(win);
+                }
+            }
+            for &s in &SPEED_CYCLE {
+                if !sweep.contains(&s) {
+                    sweep.push(s);
+                }
+            }
+        }
+
+        for (idx, &spd) in sweep.iter().enumerate() {
+            if idx > 0 {
+                self.poll_commands();
+                if self.quit_requested || self.skip_phase_requested {
+                    return false;
+                }
+                self.perform_laser_reseek(lba);
+                self.apply_speed(spd);
+            }
+            if self.cfg.mode.includes_c2() {
+                if self.hammer_single_c2(lba, spd) {
+                    return true;
+                }
+            } else {
+                match self.read_sectors(lba, 1, true) {
+                    Ok(ReadResult::Good { .. }) => {
+                        self.write_image_chunk(lba, 1);
+                        self.map.set_range(lba, 1, SectorState::Finished);
+                        self.winning_speed = Some(spd);
+                        self.log(
+                            LogLevel::Ok,
+                            format!(
+                                "HAMMER REDNING! LBA {lba} (runde {pass}) ved {} (gemt som sweet-spot)",
+                                format_speed_label(spd)
+                            ),
+                        );
+                        return true;
+                    }
+                    Err(e) => {
+                        self.log_scsi_err(lba, &e);
+                        let _ = self.handle_transport_recovery(&e);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn hammer_single_c2(&mut self, lba: u64, spd: Option<u16>) -> bool {
         let votes = self.cfg.c2_votes.max(1);
         let mut samples: Vec<(usize, Vec<u8>)> = Vec::with_capacity(votes);
 
@@ -384,8 +545,15 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 Ok(ReadResult::Good { c2_errors: 0 }) => {
                     self.write_image_chunk(lba, 1);
                     self.map.set_range(lba, 1, SectorState::Finished);
-                    self.log(LogLevel::Ok, format!("HAMMER C2-REN! LBA {lba}"));
-                    return;
+                    self.winning_speed = Some(spd);
+                    self.log(
+                        LogLevel::Ok,
+                        format!(
+                            "HAMMER C2-REN! LBA {lba} ved {} (gemt som sweet-spot)",
+                            format_speed_label(spd)
+                        ),
+                    );
+                    return true;
                 }
                 Ok(ReadResult::Good { c2_errors }) => {
                     let data = self.io_buf[..RAW_CD_SECTOR_SIZE].to_vec();
@@ -399,7 +567,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
         }
 
         if samples.is_empty() {
-            return;
+            return false;
         }
         samples.sort_by_key(|(c2, _)| *c2);
         let voted = majority_vote_sector(&samples);
@@ -414,6 +582,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 samples[0].0
             ),
         );
+        false
     }
 
     pub(super) fn run_raw_salvage_phase(&mut self) {
@@ -425,7 +594,9 @@ impl<T: ScsiTransport> RescueEngine<T> {
         for ext in self.map.extents() {
             if ext.state == SectorState::Bad {
                 for lba in ext.start..ext.end() {
-                    targets.push(lba);
+                    if self.in_target(lba) {
+                        targets.push(lba);
+                    }
                 }
             }
         }

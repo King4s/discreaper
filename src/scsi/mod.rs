@@ -26,10 +26,12 @@ impl ScsiOutcome {
         self.scsi_status == 0x00
     }
 
+    #[allow(dead_code)]
     pub fn is_check_condition(&self) -> bool {
         self.scsi_status == 0x02
     }
 
+    #[allow(dead_code)]
     pub fn sense_class(&self) -> SenseClass {
         match &self.sense {
             Some(s) => s.classify(),

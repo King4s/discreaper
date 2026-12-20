@@ -6,6 +6,7 @@ pub const RAW_CD_C2_SECTOR_SIZE: usize = RAW_CD_SECTOR_SIZE + C2_POINTER_SIZE; /
 
 #[derive(Debug, Clone, Default)]
 pub struct InquiryData {
+    #[allow(dead_code)]
     pub device_type: u8,
     pub vendor: String,
     pub product: String,
@@ -24,6 +25,7 @@ impl InquiryData {
 pub struct CapabilitiesPage {
     pub c2_pointers_supported: bool,
     pub max_read_speed_kbps: Option<u16>,
+    #[allow(dead_code)]
     pub current_read_speed_kbps: Option<u16>,
 }
 
@@ -188,6 +190,18 @@ impl<T: ScsiTransport> MmcDrive<T> {
         Ok((tracks, lead_out))
     }
 
+    /// Reads the start LBA of the first track in the last complete session (multisession CDs).
+    /// Uses `READ TOC/PMA/ATIP (0x43)` Format `0x01`.
+    pub fn read_last_session_start(&mut self) -> Result<u32, ScsiError> {
+        let cdb = [0x43, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 12, 0x00];
+        let mut buf = [0u8; 12];
+        let n = self.exec_checked(&cdb, DataDirection::In, &mut buf, 10)?;
+        if n < 12 {
+            return Ok(0);
+        }
+        Ok(u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]))
+    }
+
     pub fn read_track_info_last(&mut self) -> Result<u64, ScsiError> {
         // Track address 0xFF (invisible/last) or track 1
         for track in [0xFFu32, 0x01u32] {
@@ -341,6 +355,50 @@ impl<T: ScsiTransport> MmcDrive<T> {
             Err(e) if e.sense().is_some() => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// Sets optical streaming read speed via MMC-4 `SET STREAMING (0xB6)`.
+    /// `None` sets the Restore Defaults flag (MAX speed). Best-effort: returns `Ok(false)` on sense error.
+    pub fn set_streaming_speed(&mut self, read_kbps: Option<u32>) -> Result<bool, ScsiError> {
+        let mut desc = [0u8; 28];
+        if let Some(kbps) = read_kbps {
+            // Start LBA = 0, End LBA = 0xFFFF_FFFF
+            desc[4..8].copy_from_slice(&0u32.to_be_bytes());
+            desc[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+            desc[12..16].copy_from_slice(&kbps.to_be_bytes());
+            desc[16..20].copy_from_slice(&1000u32.to_be_bytes());
+            desc[20..24].copy_from_slice(&kbps.to_be_bytes());
+            desc[24..28].copy_from_slice(&1000u32.to_be_bytes());
+        } else {
+            // Restore Defaults (RDD bit = 0x04)
+            desc[0] = 0x04;
+        }
+        let cdb = [
+            0xB6, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 28, 0x00, 0x00,
+        ];
+        match self.exec_checked(&cdb, DataDirection::Out, &mut desc, 10) {
+            Ok(_) => Ok(true),
+            Err(e) if e.sense().is_some() => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Applies read speed using BOTH `SET CD SPEED (0xBB)` and `SET STREAMING (0xB6)`
+    /// so modern USB/DVD drives reliably adjust spindle RPM.
+    pub fn set_read_speed_both(&mut self, read_kbps: Option<u16>) {
+        let _ = self.set_cd_speed(read_kbps.unwrap_or(0xFFFF));
+        let _ = self.set_streaming_speed(read_kbps.map(|k| k as u32));
+    }
+
+    /// Forces the drive to spin down and spin back up (without ejecting), triggering
+    /// fresh firmware laser focus/gain/servo calibration on aged or faded media.
+    pub fn recalibrate_laser(&mut self) -> Result<(), ScsiError> {
+        let stop_cdb = [0x1B, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let _ = self.exec_checked(&stop_cdb, DataDirection::None, &mut [], 15);
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let start_cdb = [0x1B, 0x00, 0x00, 0x00, 0x01, 0x00];
+        self.exec_checked(&start_cdb, DataDirection::None, &mut [], 20)?;
+        Ok(())
     }
 
     pub fn start_stop_unit(&mut self, eject: bool) -> Result<(), ScsiError> {

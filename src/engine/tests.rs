@@ -18,6 +18,10 @@ struct MockDisc {
     c2_noisy_counts: HashMap<u64, u32>,
     /// Inject a USB transport reset once on this LBA
     reset_at_lba: Option<u64>,
+    /// If set, this LBA only succeeds when current speed KB/s == required_kbps
+    speed_gated_lba: Option<(u64, u16)>,
+    current_speed_kbps: u16,
+    seen_speeds: Vec<u16>,
     reopened: usize,
     attempts: HashMap<u64, u32>,
 }
@@ -30,6 +34,9 @@ impl MockDisc {
             fail_counts: HashMap::new(),
             c2_noisy_counts: HashMap::new(),
             reset_at_lba: None,
+            speed_gated_lba: None,
+            current_speed_kbps: 0xFFFF,
+            seen_speeds: Vec::new(),
             reopened: 0,
             attempts: HashMap::new(),
         }
@@ -58,7 +65,30 @@ impl ScsiTransport for MockDisc {
         _timeout_secs: u32,
     ) -> Result<ScsiOutcome, ScsiError> {
         match cdb[0] {
-            0x00 | 0xBB | 0x55 => Ok(ScsiOutcome {
+            0xBB => {
+                let kbps = u16::from_be_bytes([cdb[2], cdb[3]]);
+                self.current_speed_kbps = kbps;
+                self.seen_speeds.push(kbps);
+                Ok(ScsiOutcome {
+                    scsi_status: 0,
+                    bytes_transferred: 0,
+                    sense: None,
+                })
+            }
+            0xB6 => {
+                if data.len() >= 16 && data[0] == 0x00 {
+                    let kbps = u32::from_be_bytes([data[12], data[13], data[14], data[15]]) as u16;
+                    self.current_speed_kbps = kbps;
+                } else {
+                    self.current_speed_kbps = 0xFFFF;
+                }
+                Ok(ScsiOutcome {
+                    scsi_status: 0,
+                    bytes_transferred: data.len(),
+                    sense: None,
+                })
+            }
+            0x00 | 0x55 | 0x1B => Ok(ScsiOutcome {
                 scsi_status: 0,
                 bytes_transferred: 0,
                 sense: None,
@@ -96,6 +126,21 @@ impl ScsiTransport for MockDisc {
                                 info: None,
                             }),
                         });
+                    }
+                    if let Some((gated_lba, req_kbps)) = self.speed_gated_lba {
+                        if s == gated_lba && self.current_speed_kbps != req_kbps {
+                            return Ok(ScsiOutcome {
+                                scsi_status: 0x02,
+                                bytes_transferred: 0,
+                                sense: Some(SenseData {
+                                    response_code: 0x70,
+                                    key: 0x03,
+                                    asc: 0x11,
+                                    ascq: 0x05,
+                                    info: Some(s as u32),
+                                }),
+                            });
+                        }
                     }
                     let count = self.attempts.entry(s).or_insert(0);
                     *count += 1;
@@ -180,6 +225,8 @@ fn full_pipeline_recovers_flaky_sector_and_resets() {
         mode: ReadMode::Data2048,
         image_path: img.clone(),
         map_path: map_path.clone(),
+        fingerprint: "deadbeef01020304".into(),
+        session_start_lba: 0,
         chunk_sectors: 8,
         skip_sectors: 8,
         max_skip_sectors: 16,
@@ -191,6 +238,10 @@ fn full_pipeline_recovers_flaky_sector_and_resets() {
         initial_speed_mult: Some(4),
         capacity_is_estimated: false,
         tune_error_recovery: false,
+        fast_only: false,
+        stop_after_stale: None,
+        per_sector_speed_sweep: true,
+        target_ranges: None,
     };
     let map = SectorMap::new(64, 2048);
     let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
@@ -231,6 +282,8 @@ fn resume_preserves_previously_recovered_sectors() {
         mode: ReadMode::Data2048,
         image_path: img.clone(),
         map_path: map_path.clone(),
+        fingerprint: String::new(),
+        session_start_lba: 0,
         chunk_sectors: 4,
         skip_sectors: 4,
         max_skip_sectors: 8,
@@ -242,6 +295,10 @@ fn resume_preserves_previously_recovered_sectors() {
         initial_speed_mult: None,
         capacity_is_estimated: false,
         tune_error_recovery: false,
+        fast_only: false,
+        stop_after_stale: None,
+        per_sector_speed_sweep: false,
+        target_ranges: None,
     };
     let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, loaded.stats())));
     let (_tx, rx) = mpsc::channel();
@@ -271,6 +328,8 @@ fn c2_majority_voting_and_hammer_clean() {
         mode: ReadMode::RawCd2352C2,
         image_path: img.clone(),
         map_path: map_path.clone(),
+        fingerprint: String::new(),
+        session_start_lba: 0,
         chunk_sectors: 1,
         skip_sectors: 1,
         max_skip_sectors: 4,
@@ -282,6 +341,10 @@ fn c2_majority_voting_and_hammer_clean() {
         initial_speed_mult: Some(4),
         capacity_is_estimated: false,
         tune_error_recovery: false,
+        fast_only: false,
+        stop_after_stale: None,
+        per_sector_speed_sweep: false,
+        target_ranges: None,
     };
     let map = SectorMap::new(16, RAW_CD_SECTOR_SIZE as u64);
     let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
@@ -307,4 +370,128 @@ fn c2_majority_voting_and_hammer_clean() {
 #[test]
 fn raw_cd_c2_size_constant_sanity() {
     assert_eq!(RAW_CD_C2_SECTOR_SIZE, 2646);
+}
+
+fn base_cfg(img: &std::path::Path, map: &std::path::Path) -> EngineConfig {
+    EngineConfig {
+        drive_path: r"\\.\MOCK:".into(),
+        drive_model: "MOCK".into(),
+        disc_profile_name: "DVD-ROM".into(),
+        disc_family: DiscFamily::Dvd,
+        mode: ReadMode::Data2048,
+        image_path: img.to_path_buf(),
+        map_path: map.to_path_buf(),
+        fingerprint: "cafebabe00001111".into(),
+        session_start_lba: 0,
+        chunk_sectors: 8,
+        skip_sectors: 8,
+        max_skip_sectors: 16,
+        retries: 8,
+        infinite: false,
+        reseek_distance: 8,
+        c2_votes: 3,
+        salvage_raw: false,
+        initial_speed_mult: Some(4),
+        capacity_is_estimated: false,
+        tune_error_recovery: false,
+        fast_only: false,
+        stop_after_stale: None,
+        per_sector_speed_sweep: true,
+        target_ranges: None,
+    }
+}
+
+#[test]
+fn fast_only_skips_trim_scrape_hammer() {
+    let (img, map_path) = temp_paths("fast_only");
+    let mut mock = MockDisc::new(64, ReadMode::Data2048);
+    // Sector 42 is outside 0..32 metadata pre-read, fails once during Copy chunk 40..48
+    mock.fail_counts.insert(42, 1);
+
+    let mut cfg = base_cfg(&img, &map_path);
+    cfg.fast_only = true;
+    let map = SectorMap::new(64, 2048);
+    let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
+    let (_tx, rx) = mpsc::channel();
+    let mut engine = RescueEngine::new(MmcDrive::new(mock), cfg, map, snap.clone(), rx).unwrap();
+    engine.run();
+
+    let st = snap.lock().unwrap().stats;
+    assert_eq!(st.non_trimmed, 8);
+    assert_eq!(st.bad, 0);
+    assert_eq!(st.finished, 56);
+    let _ = fs::remove_file(&img);
+    let _ = fs::remove_file(&map_path);
+}
+
+#[test]
+fn surgical_target_ranges_only_repairs_selected_sectors() {
+    let (img, map_path) = temp_paths("surgical");
+    let mock = MockDisc::new(64, ReadMode::Data2048);
+    let mut map = SectorMap::new(64, 2048);
+    map.set_range(0, 64, SectorState::Finished);
+    map.set_range(10, 2, SectorState::Bad);
+    map.set_range(40, 2, SectorState::Bad);
+
+    let mut cfg = base_cfg(&img, &map_path);
+    cfg.target_ranges = Some(vec![(10, 12)]);
+    let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
+    let (_tx, rx) = mpsc::channel();
+    let mut engine = RescueEngine::new(MmcDrive::new(mock), cfg, map, snap.clone(), rx).unwrap();
+    engine.run();
+
+    let st = snap.lock().unwrap().stats;
+    assert_eq!(st.finished, 62);
+    assert_eq!(st.bad, 2); // 40..42 left untouched!
+    let _ = fs::remove_file(&img);
+    let _ = fs::remove_file(&map_path);
+}
+
+#[test]
+fn stop_after_stale_halts_early() {
+    let (img, map_path) = temp_paths("stale");
+    let mut mock = MockDisc::new(16, ReadMode::Data2048);
+    mock.fail_counts.insert(5, u32::MAX);
+    let mut map = SectorMap::new(16, 2048);
+    map.set_range(0, 16, SectorState::Finished);
+    map.set_range(5, 1, SectorState::Bad);
+
+    let mut cfg = base_cfg(&img, &map_path);
+    cfg.retries = 10;
+    cfg.stop_after_stale = Some(2);
+    cfg.per_sector_speed_sweep = false;
+    let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
+    let (_tx, rx) = mpsc::channel();
+    let mut engine = RescueEngine::new(MmcDrive::new(mock), cfg, map, snap.clone(), rx).unwrap();
+    engine.run();
+
+    assert_eq!(snap.lock().unwrap().pass_count, 2);
+    let _ = fs::remove_file(&img);
+    let _ = fs::remove_file(&map_path);
+}
+
+#[test]
+fn per_sector_speed_sweep_recovers_at_2x() {
+    let (img, map_path) = temp_paths("sweep2x");
+    let mut mock = MockDisc::new(16, ReadMode::Data2048);
+    // Sector 5 ONLY succeeds at DVD 2x (2 * 1385 = 2770 KB/s)
+    mock.speed_gated_lba = Some((5, 2 * 1385));
+    let mut map = SectorMap::new(16, 2048);
+    map.set_range(0, 16, SectorState::Finished);
+    map.set_range(5, 1, SectorState::Bad);
+
+    let mut cfg = base_cfg(&img, &map_path);
+    cfg.retries = 1;
+    cfg.per_sector_speed_sweep = true;
+    let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
+    let (_tx, rx) = mpsc::channel();
+    let mut engine = RescueEngine::new(MmcDrive::new(mock), cfg, map, snap.clone(), rx).unwrap();
+    engine.run();
+
+    let st = snap.lock().unwrap().stats;
+    assert_eq!(st.finished, 16);
+    assert_eq!(st.bad, 0);
+    assert_eq!(snap.lock().unwrap().pass_count, 1); // recovered on very first Hammer pass!
+    let _ = fs::remove_file(&img);
+    let _ = fs::remove_file(&map_path);
 }

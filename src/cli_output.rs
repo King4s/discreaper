@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::disc::DiscInfo;
 use crate::engine::EngineSnapshot;
+use crate::fs_probe::ContentScan;
 use crate::scsi::mmc::MmcDrive;
 use crate::scsi::spti::SptiTransport;
 use crate::scsi::{normalize_drive_path, ScsiError};
@@ -86,6 +87,28 @@ pub fn print_disc_info(info: &DiscInfo) {
             println!("  ! {w}");
         }
     }
+}
+
+/// Prints the quick raw filesystem scan result (ISO 9660/Joliet/UDF) and recommendation.
+pub fn print_content_scan(scan: &ContentScan, fingerprint: &str) {
+    println!("\n=== Hurtig indholds-analyse (rå SCSI) ===");
+    println!("Filsystem:   {}", scan.filesystem);
+    println!("Disknavn:    {}", if scan.volume_label.is_empty() { "(uden navn)" } else { &scan.volume_label });
+    if let Some(date) = &scan.creation_date {
+        println!("Dato:        {date}");
+    }
+    if let Some(pub_app) = &scan.publisher_or_app {
+        println!("Udgiver/App: {pub_app}");
+    }
+    println!(
+        "Indhold:     {} billeder | {} videoer | {} musik | {} andet",
+        scan.photo_count, scan.video_count, scan.audio_count, scan.other_count
+    );
+    if scan.scan_errors > 0 {
+        println!("Scan-fejl:   {} ulæselige mappe-sektorer", scan.scan_errors);
+    }
+    println!("Fingerprint: {fingerprint}");
+    println!("ANBEFALING:  {} — {}", scan.verdict.label(), scan.verdict_reason);
 }
 
 /// Prints scrolling single-line progress updates when `--no-tui` is used.

@@ -1,0 +1,377 @@
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::Command;
+
+use anyhow::{anyhow, Context, Result};
+use sha2::{Digest, Sha256};
+
+use crate::fs_probe::{scan_content, ContentScan, DiscFile, FileCategory, ImageSectorReader};
+use crate::mapfile::SectorMap;
+
+#[derive(Debug, Clone)]
+pub struct FileHealth {
+    pub file: DiscFile,
+    #[allow(dead_code)]
+    pub total_sectors: u64,
+    #[allow(dead_code)]
+    pub good_sectors: u64,
+    pub missing_sectors: u64,
+    pub bad_sectors: u64,
+    pub health_pct: f64,
+}
+
+impl FileHealth {
+    pub fn is_damaged(&self) -> bool {
+        self.missing_sectors > 0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DamageReport {
+    pub scan: ContentScan,
+    pub files: Vec<FileHealth>,
+    pub damaged_photos: usize,
+    pub damaged_videos: usize,
+    pub damaged_audio: usize,
+    pub damaged_other: usize,
+}
+
+impl DamageReport {
+    pub fn damaged_count(&self) -> usize {
+        self.damaged_photos + self.damaged_videos + self.damaged_audio + self.damaged_other
+    }
+}
+
+/// Evaluates every file discovered in `scan` against sector recovery states in `map`.
+pub fn evaluate_damage(scan: ContentScan, map: &SectorMap) -> DamageReport {
+    let mut files = Vec::with_capacity(scan.files.len());
+    let mut damaged_photos = 0usize;
+    let mut damaged_videos = 0usize;
+    let mut damaged_audio = 0usize;
+    let mut damaged_other = 0usize;
+
+    for f in scan.files.clone() {
+        let mut total_sectors = 0u64;
+        let mut good_sectors = 0u64;
+        let mut bad_sectors = 0u64;
+
+        for &(start, count) in &f.extents {
+            let st = map.count_states_in_range(start, count);
+            total_sectors += count;
+            good_sectors += st.finished;
+            bad_sectors += st.bad;
+        }
+        let missing_sectors = total_sectors.saturating_sub(good_sectors);
+        let health_pct = if total_sectors == 0 {
+            100.0
+        } else {
+            (good_sectors as f64 / total_sectors as f64) * 100.0
+        };
+
+        if missing_sectors > 0 {
+            match f.category {
+                FileCategory::Photo => damaged_photos += 1,
+                FileCategory::Video => damaged_videos += 1,
+                FileCategory::Audio => damaged_audio += 1,
+                FileCategory::Other => damaged_other += 1,
+            }
+        }
+
+        files.push(FileHealth {
+            file: f,
+            total_sectors,
+            good_sectors,
+            missing_sectors,
+            bad_sectors,
+            health_pct,
+        });
+    }
+
+    // Surface damaged photos/videos first, then other damaged, then healthy files.
+    files.sort_by(|a, b| {
+        b.is_damaged()
+            .cmp(&a.is_damaged())
+            .then_with(|| category_rank(a.file.category).cmp(&category_rank(b.file.category)))
+            .then_with(|| a.file.path.cmp(&b.file.path))
+    });
+
+    DamageReport {
+        scan,
+        files,
+        damaged_photos,
+        damaged_videos,
+        damaged_audio,
+        damaged_other,
+    }
+}
+
+fn category_rank(cat: FileCategory) -> u8 {
+    match cat {
+        FileCategory::Photo => 0,
+        FileCategory::Video => 1,
+        FileCategory::Other => 2,
+        FileCategory::Audio => 3,
+    }
+}
+
+/// Scans an existing dumped `.iso`/`.bin` image and correlates file extents with `map`.
+pub fn analyze_damage(
+    image_path: &Path,
+    map: &SectorMap,
+    session_start_lba: u64,
+    sector_size: u64,
+) -> Result<DamageReport> {
+    let mut reader = ImageSectorReader::open(image_path, sector_size)
+        .with_context(|| format!("Kunne ikke åbne image {}", image_path.display()))?;
+    let scan = scan_content(&mut reader, session_start_lba, &[], 512);
+    Ok(evaluate_damage(scan, map))
+}
+
+/// Streaming SHA-256 checksum using a 1 MiB buffer.
+pub fn compute_sha256(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    Ok(hex)
+}
+
+/// Writes a human-readable `.report.txt` summary next to the dumped image.
+pub fn write_report_file(
+    report_path: &Path,
+    image_path: &Path,
+    map: &SectorMap,
+    disc_summary: &str,
+    fingerprint: &str,
+    damage: Option<&DamageReport>,
+    sha256: Option<&str>,
+) -> io::Result<()> {
+    let st = map.stats();
+    let mut out = String::new();
+    out.push_str("=== DiscReaper Rapport ===\n");
+    out.push_str(&format!("Image:       {}\n", image_path.display()));
+    out.push_str(&format!("Disk:        {disc_summary}\n"));
+    if !fingerprint.is_empty() {
+        out.push_str(&format!("Fingerprint: {fingerprint}\n"));
+    }
+    out.push_str(&format!(
+        "Reddet:      {:.3}% ({}/{} sektorer)\n",
+        st.recovered_pct(),
+        st.finished,
+        st.total
+    ));
+    out.push_str(&format!(
+        "Tilstand:    +{} god | -{} dårlig | ?{} uprøvet | *{} trim | /{} scrape\n",
+        st.finished, st.bad, st.untried, st.non_trimmed, st.non_scraped
+    ));
+    if let Some(hash) = sha256 {
+        out.push_str(&format!("SHA-256:     {hash}\n"));
+    }
+
+    if let Some(dmg) = damage {
+        out.push_str(&format!("\nFilsystem:   {}\n", dmg.scan.filesystem));
+        out.push_str(&format!("VolumeLabel: {}\n", dmg.scan.volume_label));
+        if let Some(d) = &dmg.scan.creation_date {
+            out.push_str(&format!("Dato:        {d}\n"));
+        }
+        out.push_str(&format!(
+            "Filer:       {} billeder, {} videoer, {} musik, {} andet\n",
+            dmg.scan.photo_count,
+            dmg.scan.video_count,
+            dmg.scan.audio_count,
+            dmg.scan.other_count
+        ));
+        out.push_str(&format!(
+            "Beskadigede: {} billeder, {} videoer, {} musik, {} andet\n",
+            dmg.damaged_photos, dmg.damaged_videos, dmg.damaged_audio, dmg.damaged_other
+        ));
+        if dmg.damaged_count() > 0 {
+            out.push_str("\nRammede filer:\n");
+            for fh in dmg.files.iter().filter(|f| f.is_damaged()) {
+                out.push_str(&format!(
+                    "  [{}] {:>6.2}%  mangler {:>6} sek ({:>6} bad)  {}\n",
+                    fh.file.category.tag(),
+                    fh.health_pct,
+                    fh.missing_sectors,
+                    fh.bad_sectors,
+                    fh.file.path
+                ));
+            }
+        } else {
+            out.push_str("\nAlle fundne filer er 100% intakte!\n");
+        }
+    }
+
+    if let Some(parent) = report_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let mut f = File::create(report_path)?;
+    f.write_all(out.as_bytes())?;
+    Ok(())
+}
+
+pub fn print_damage_summary(damage: &DamageReport) {
+    println!(
+        "\n=== Filskade-rapport ({} / {}) ===",
+        damage.scan.filesystem, damage.scan.volume_label
+    );
+    println!(
+        "Filer i alt:   {} billeder | {} videoer | {} musik | {} andet",
+        damage.scan.photo_count,
+        damage.scan.video_count,
+        damage.scan.audio_count,
+        damage.scan.other_count
+    );
+    println!(
+        "Beskadigede:   {} billeder | {} videoer | {} musik | {} andet",
+        damage.damaged_photos, damage.damaged_videos, damage.damaged_audio, damage.damaged_other
+    );
+    let damaged: Vec<&FileHealth> = damage.files.iter().filter(|f| f.is_damaged()).collect();
+    if damaged.is_empty() {
+        println!("Resultat:      Alle fundne filer er 100% intakte ✓");
+    } else {
+        println!("\nRammede filer (viser op til 30):");
+        for fh in damaged.iter().take(30) {
+            println!(
+                "  [{}] {:>6.2}%  mangler {:>6} sek  {}",
+                fh.file.category.tag(),
+                fh.health_pct,
+                fh.missing_sectors,
+                fh.file.path
+            );
+        }
+        if damaged.len() > 30 {
+            println!("  ... og {} flere i .report.txt", damaged.len() - 30);
+        }
+    }
+}
+
+fn clean_windows_path(path: &Path) -> String {
+    let abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let s = abs.to_string_lossy();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\'', "''")
+}
+
+/// Mounts an ISO file via Windows PowerShell `Mount-DiskImage` and returns its drive letter (e.g. `F:`).
+pub fn mount_iso(image_path: &Path) -> Result<Option<String>> {
+    let p = clean_windows_path(image_path);
+    let script = format!(
+        "$img = Mount-DiskImage -ImagePath '{p}' -PassThru -ErrorAction Stop; \
+         $vol = $img | Get-Volume; \
+         if ($vol -and $vol.DriveLetter) {{ Write-Output ($vol.DriveLetter + ':') }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+        .context("Kunne ikke starte PowerShell til Mount-DiskImage")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(anyhow!("Mount-DiskImage fejlede: {}", stderr.trim()));
+    }
+    let letter = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if letter.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(letter))
+    }
+}
+
+/// Unmounts an ISO file via Windows PowerShell `Dismount-DiskImage` (safe no-op if not mounted).
+pub fn unmount_iso(image_path: &Path) -> Result<()> {
+    let p = clean_windows_path(image_path);
+    let script = format!(
+        "Dismount-DiskImage -ImagePath '{p}' -ErrorAction SilentlyContinue | Out-Null"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+        .context("Kunne ikke starte PowerShell til Dismount-DiskImage")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(anyhow!("Dismount-DiskImage fejlede: {}", stderr.trim()));
+    }
+    Ok(())
+}
+
+/// Opens a mounted drive letter or folder in Windows Explorer.
+pub fn open_in_explorer(target: &str) {
+    let _ = Command::new("explorer.exe").arg(target).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mapfile::SectorState;
+
+    #[test]
+    fn damage_report_flags_only_overlapping_files() {
+        let scan = ContentScan {
+            filesystem: "ISO 9660".into(),
+            volume_label: "TEST".into(),
+            files: vec![
+                DiscFile {
+                    path: "DCIM/GOOD.JPG".into(),
+                    size_bytes: 4096,
+                    extents: vec![(10, 2)],
+                    category: FileCategory::Photo,
+                },
+                DiscFile {
+                    path: "DCIM/HURT.JPG".into(),
+                    size_bytes: 8192,
+                    extents: vec![(20, 4)],
+                    category: FileCategory::Photo,
+                },
+                DiscFile {
+                    path: "AUTORUN.EXE".into(),
+                    size_bytes: 2048,
+                    extents: vec![(30, 1)],
+                    category: FileCategory::Other,
+                },
+            ],
+            photo_count: 2,
+            other_count: 1,
+            ..Default::default()
+        };
+
+        let mut map = SectorMap::new(50, 2048);
+        map.set_range(0, 50, SectorState::Finished);
+        map.set_range(22, 1, SectorState::Bad);
+        map.set_range(30, 1, SectorState::NonTrimmed);
+
+        let report = evaluate_damage(scan, &map);
+        assert_eq!(report.damaged_photos, 1);
+        assert_eq!(report.damaged_videos, 0);
+        assert_eq!(report.damaged_other, 1);
+        assert_eq!(report.damaged_count(), 2);
+
+        let hurt = report
+            .files
+            .iter()
+            .find(|f| f.file.path == "DCIM/HURT.JPG")
+            .unwrap();
+        assert_eq!(hurt.missing_sectors, 1);
+        assert_eq!(hurt.bad_sectors, 1);
+        assert!((hurt.health_pct - 75.0).abs() < 0.01);
+
+        let good = report
+            .files
+            .iter()
+            .find(|f| f.file.path == "DCIM/GOOD.JPG")
+            .unwrap();
+        assert!(!good.is_damaged());
+    }
+}

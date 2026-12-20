@@ -132,6 +132,7 @@ impl ReadMode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn parse_label(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "data" | "data-2048" | "2048" | "iso" => Some(Self::Data2048),
@@ -169,14 +170,17 @@ impl DiscInfo {
         self.tracks.iter().any(|t| !t.is_data)
     }
 
+    #[allow(dead_code)]
     pub fn has_data_track(&self) -> bool {
         self.tracks.iter().any(|t| t.is_data)
     }
 
+    #[allow(dead_code)]
     pub fn is_mixed_mode(&self) -> bool {
         self.has_audio_track() && self.has_data_track()
     }
 
+    #[allow(dead_code)]
     pub fn estimated_bytes(&self, mode: ReadMode) -> u64 {
         self.total_sectors * mode.image_sector_size() as u64
     }

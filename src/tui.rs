@@ -88,6 +88,9 @@ pub fn run_tui(
                         KeyCode::Char('k' | 'K') => {
                             let _ = cmd_tx.send(EngineCommand::ForceReseek);
                         }
+                        KeyCode::Char('c' | 'C') => {
+                            let _ = cmd_tx.send(EngineCommand::RecalibrateLaser);
+                        }
                         KeyCode::Char('e' | 'E') => {
                             let _ = cmd_tx.send(EngineCommand::EjectToggle);
                         }
@@ -353,7 +356,7 @@ fn draw_footer(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
     let text = if snap.finished {
         " Tryk en vilkårlig tast for at vende tilbage til terminalen "
     } else {
-        " [P] Pause   [S] Hastighed   [R] Retning   [N] Næste fase   [K] Re-Seek   [E] Eject   [Q] Gem & Afslut "
+        " [P] Pause  [S] Hastighed  [R] Retning  [N] Næste fase  [K] Re-Seek  [C] Kalibrer  [E] Eject  [Q] Gem & Afslut "
     };
     let bar = Paragraph::new(text).style(
         Style::default()
