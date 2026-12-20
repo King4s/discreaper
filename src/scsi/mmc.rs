@@ -89,6 +89,15 @@ impl<T: ScsiTransport> MmcDrive<T> {
         self.transport.reopen()
     }
 
+    pub fn exec_in(
+        &mut self,
+        cdb: &[u8],
+        buf: &mut [u8],
+        timeout_secs: u32,
+    ) -> Result<usize, ScsiError> {
+        self.exec_checked(cdb, DataDirection::In, buf, timeout_secs)
+    }
+
     fn exec_checked(
         &mut self,
         cdb: &[u8],

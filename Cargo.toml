@@ -18,6 +18,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_Security",
     "Win32_System_Threading",
 ] }
+eframe = "0.31"
+rfd = "0.15"
 
 [profile.release]
 opt-level = 3

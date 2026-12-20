@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::disc::DiscInfo;
 use crate::engine::EngineSnapshot;
 use crate::fs_probe::ContentScan;
+use crate::scsi::media_id::MediaIdentity;
 use crate::scsi::mmc::MmcDrive;
 use crate::scsi::spti::SptiTransport;
 use crate::scsi::{normalize_drive_path, ScsiError};
@@ -87,6 +88,16 @@ pub fn print_disc_info(info: &DiscInfo) {
             println!("  ! {w}");
         }
     }
+}
+
+/// Prints CD ATIP or DVD ADIP / MID manufacturer and disc-rot risk diagnosis.
+pub fn print_media_id(mid: &MediaIdentity) {
+    println!("\n=== Media ID / Holdbarheds-diagnose ===");
+    println!("Kilde:       {}", mid.source);
+    println!("Kode/MID:    {}", mid.code);
+    println!("Producent:   {}", mid.manufacturer);
+    println!("Type/Dye:    {}", mid.dye_or_type);
+    println!("Risiko:      {}", mid.risk.label());
 }
 
 /// Prints the quick raw filesystem scan result (ISO 9660/Joliet/UDF) and recommendation.

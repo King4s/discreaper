@@ -13,8 +13,10 @@ use crate::cli_output;
 use crate::disc::{generate_cue_sheet, probe_disc, ReadMode, RequestedMode};
 use crate::engine::{EngineConfig, EngineSnapshot, RescueEngine};
 use crate::fs_probe::{compute_disc_fingerprint, scan_content, ContentVerdict, DriveSectorReader};
+use crate::html_report::write_html_report;
 use crate::mapfile::SectorMap;
 use crate::report::{analyze_damage, compute_sha256, print_damage_summary, write_report_file};
+use crate::scsi::media_id::probe_media_id;
 use crate::scsi::mmc::MmcDrive;
 use crate::scsi::spti::SptiTransport;
 use crate::scsi::{normalize_drive_path, SenseClass};
@@ -169,6 +171,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
             }
         };
         let session_start = mmc.read_last_session_start().unwrap_or(0) as u64;
+        let media_id = probe_media_id(&mut mmc, info.profile.family());
         let (scan, fingerprint) = {
             let mut reader = DriveSectorReader { drive: &mut mmc };
             let s = scan_content(&mut reader, session_start, &info.tracks, 256);
@@ -266,6 +269,8 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
             stop_after_stale: opts.stop_after_stale,
             per_sector_speed_sweep: true,
             target_ranges: None,
+            outer_first: false,
+            thermal_cooldown_secs: 15,
         };
 
         let snapshot = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, sector_map.stats())));
@@ -292,12 +297,24 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
                 println!("Beregner SHA-256...");
                 compute_sha256(&image_path).ok()
             };
+            let summary = format!("{} ({})", info.inquiry.display_name(), info.profile);
             let report_path = PathBuf::from(format!("{}.report.txt", image_path.display()));
             let _ = write_report_file(
                 &report_path,
                 &image_path,
                 &final_map,
-                &format!("{} ({})", info.inquiry.display_name(), info.profile),
+                &summary,
+                &fingerprint,
+                dmg.as_ref(),
+                sha.as_deref(),
+            );
+            let html_path = PathBuf::from(format!("{}.report.html", image_path.display()));
+            let _ = write_html_report(
+                &html_path,
+                &image_path,
+                &final_map,
+                &summary,
+                media_id.as_ref(),
                 &fingerprint,
                 dmg.as_ref(),
                 sha.as_deref(),

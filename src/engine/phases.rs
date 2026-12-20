@@ -1,5 +1,6 @@
 use std::io::{Seek, SeekFrom, Write};
 
+use crate::cd_ecc::verify_mode1_edc;
 use crate::disc::{extract_cd_user_data_2048, DiscFamily};
 use crate::engine::{
     format_speed_label, majority_vote_sector, LogLevel, Phase, ReadResult, RescueEngine,
@@ -359,11 +360,13 @@ impl<T: ScsiTransport> RescueEngine<T> {
             self.current_lba = lba;
             match self.read_sectors(lba, 1, true) {
                 Ok(ReadResult::Good { c2_errors: 0 }) => {
+                    self.consecutive_errors = 0;
                     self.write_image_chunk(lba, 1);
                     self.map.set_range(lba, 1, SectorState::Finished);
                     self.log(LogLevel::Ok, format!("Scrape reddede LBA {lba}!"));
                 }
                 Ok(ReadResult::Good { c2_errors }) => {
+                    self.consecutive_errors += 1;
                     self.c2_error_sectors += 1;
                     self.write_image_chunk(lba, 1);
                     self.map.set_range(lba, 1, SectorState::Bad);
@@ -371,13 +374,16 @@ impl<T: ScsiTransport> RescueEngine<T> {
                         LogLevel::Warn,
                         format!("Scrape LBA {lba}: {c2_errors} C2-fejl → til Hammer"),
                     );
+                    self.thermal_cooldown_if_needed();
                 }
                 Err(e) => {
+                    self.consecutive_errors += 1;
                     self.log_scsi_err(lba, &e);
                     if self.handle_transport_recovery(&e) {
                         continue;
                     }
                     self.map.set_range(lba, 1, SectorState::Bad);
+                    self.thermal_cooldown_if_needed();
                 }
             }
             cursor = if self.reverse { lba } else { lba + 1 };
@@ -514,6 +520,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
             } else {
                 match self.read_sectors(lba, 1, true) {
                     Ok(ReadResult::Good { .. }) => {
+                        self.consecutive_errors = 0;
                         self.write_image_chunk(lba, 1);
                         self.map.set_range(lba, 1, SectorState::Finished);
                         self.winning_speed = Some(spd);
@@ -527,8 +534,10 @@ impl<T: ScsiTransport> RescueEngine<T> {
                         return true;
                     }
                     Err(e) => {
+                        self.consecutive_errors += 1;
                         self.log_scsi_err(lba, &e);
                         let _ = self.handle_transport_recovery(&e);
+                        self.thermal_cooldown_if_needed();
                     }
                 }
             }
@@ -573,6 +582,18 @@ impl<T: ScsiTransport> RescueEngine<T> {
         let voted = majority_vote_sector(&samples);
         self.io_buf[..RAW_CD_SECTOR_SIZE].copy_from_slice(&voted);
         self.write_image_chunk(lba, 1);
+        if verify_mode1_edc(&voted) {
+            self.consecutive_errors = 0;
+            self.map.set_range(lba, 1, SectorState::Finished);
+            self.winning_speed = Some(spd);
+            self.log(
+                LogLevel::Ok,
+                format!(
+                    "HAMMER EDC-VERIFICERET! LBA {lba} rekonstrueret 100% ren via majority-vote + CRC-32"
+                ),
+            );
+            return true;
+        }
         self.c2_error_sectors += 1;
         self.log(
             LogLevel::Warn,

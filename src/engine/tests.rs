@@ -242,6 +242,8 @@ fn full_pipeline_recovers_flaky_sector_and_resets() {
         stop_after_stale: None,
         per_sector_speed_sweep: true,
         target_ranges: None,
+        outer_first: false,
+        thermal_cooldown_secs: 0,
     };
     let map = SectorMap::new(64, 2048);
     let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
@@ -299,6 +301,8 @@ fn resume_preserves_previously_recovered_sectors() {
         stop_after_stale: None,
         per_sector_speed_sweep: false,
         target_ranges: None,
+        outer_first: false,
+        thermal_cooldown_secs: 0,
     };
     let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, loaded.stats())));
     let (_tx, rx) = mpsc::channel();
@@ -345,6 +349,8 @@ fn c2_majority_voting_and_hammer_clean() {
         stop_after_stale: None,
         per_sector_speed_sweep: false,
         target_ranges: None,
+        outer_first: false,
+        thermal_cooldown_secs: 0,
     };
     let map = SectorMap::new(16, RAW_CD_SECTOR_SIZE as u64);
     let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
@@ -398,6 +404,8 @@ fn base_cfg(img: &std::path::Path, map: &std::path::Path) -> EngineConfig {
         stop_after_stale: None,
         per_sector_speed_sweep: true,
         target_ranges: None,
+        outer_first: false,
+        thermal_cooldown_secs: 0,
     }
 }
 
@@ -492,6 +500,105 @@ fn per_sector_speed_sweep_recovers_at_2x() {
     assert_eq!(st.finished, 16);
     assert_eq!(st.bad, 0);
     assert_eq!(snap.lock().unwrap().pass_count, 1); // recovered on very first Hammer pass!
+    let _ = fs::remove_file(&img);
+    let _ = fs::remove_file(&map_path);
+}
+
+#[test]
+fn outer_first_starts_copy_in_reverse() {
+    let (img, map_path) = temp_paths("outer_first");
+    let mock = MockDisc::new(32, ReadMode::Data2048);
+    let mut cfg = base_cfg(&img, &map_path);
+    cfg.outer_first = true;
+    let map = SectorMap::new(32, 2048);
+    let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
+    let (_tx, rx) = mpsc::channel();
+    let mut engine = RescueEngine::new(MmcDrive::new(mock), cfg, map, snap.clone(), rx).unwrap();
+    engine.run();
+
+    let s = snap.lock().unwrap();
+    assert!(s.reverse);
+    assert_eq!(s.stats.finished, 32);
+    let _ = fs::remove_file(&img);
+    let _ = fs::remove_file(&map_path);
+}
+
+#[test]
+fn hammer_c2_promotes_mode1_sector_when_edc_valid() {
+    use crate::cd_ecc::compute_mode1_edc;
+
+    struct ValidMode1NoisyMock {
+        calls: u32,
+    }
+    impl ScsiTransport for ValidMode1NoisyMock {
+        fn device_path(&self) -> &str {
+            r"\\.\M1:"
+        }
+        fn execute(
+            &mut self,
+            cdb: &[u8],
+            _direction: DataDirection,
+            data: &mut [u8],
+            _timeout_secs: u32,
+        ) -> Result<ScsiOutcome, ScsiError> {
+            if cdb[0] != 0xBE {
+                return Ok(ScsiOutcome {
+                    scsi_status: 0,
+                    bytes_transferred: 0,
+                    sense: None,
+                });
+            }
+            self.calls += 1;
+            let mut s = vec![0u8; 2352];
+            s[..12].copy_from_slice(&[
+                0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
+            ]);
+            s[15] = 0x01;
+            s[16..2064].fill(0x33);
+            let edc = compute_mode1_edc(&s[..2064]);
+            s[2064..2068].copy_from_slice(&edc.to_le_bytes());
+            // Corrupt a different byte on each read so majority vote recovers exact valid Mode-1!
+            let corrupt_idx = 20 + (self.calls as usize % 5);
+            s[corrupt_idx] ^= 0xFF;
+            data[..2352].copy_from_slice(&s);
+            data[2352..2646].fill(0);
+            data[2352] = 0x01; // always report 1 C2 error bit
+            Ok(ScsiOutcome {
+                scsi_status: 0,
+                bytes_transferred: 2646,
+                sense: None,
+            })
+        }
+        fn reopen(&mut self) -> Result<(), ScsiError> {
+            Ok(())
+        }
+    }
+
+    let (img, map_path) = temp_paths("edc_vote");
+    let mut map = SectorMap::new(4, 2352);
+    map.set_range(0, 4, SectorState::Finished);
+    map.set_range(2, 1, SectorState::Bad);
+    let mut cfg = base_cfg(&img, &map_path);
+    cfg.mode = ReadMode::RawCd2352C2;
+    cfg.disc_family = DiscFamily::Cd;
+    cfg.retries = 1;
+    cfg.c2_votes = 5;
+    cfg.per_sector_speed_sweep = false;
+    let snap = Arc::new(Mutex::new(EngineSnapshot::new(&cfg, map.stats())));
+    let (_tx, rx) = mpsc::channel();
+    let mut engine = RescueEngine::new(
+        MmcDrive::new(ValidMode1NoisyMock { calls: 0 }),
+        cfg,
+        map,
+        snap.clone(),
+        rx,
+    )
+    .unwrap();
+    engine.run();
+
+    let st = snap.lock().unwrap().stats;
+    assert_eq!(st.finished, 4);
+    assert_eq!(st.bad, 0);
     let _ = fs::remove_file(&img);
     let _ = fs::remove_file(&map_path);
 }

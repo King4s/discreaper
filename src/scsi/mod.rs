@@ -1,3 +1,4 @@
+pub mod media_id;
 pub mod mmc;
 pub mod sense;
 pub mod spti;

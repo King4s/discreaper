@@ -105,6 +105,8 @@ pub struct EngineConfig {
     pub stop_after_stale: Option<u32>,
     pub per_sector_speed_sweep: bool,
     pub target_ranges: Option<Vec<(u64, u64)>>,
+    pub outer_first: bool,
+    pub thermal_cooldown_secs: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -200,6 +202,7 @@ pub struct RescueEngine<T: ScsiTransport> {
     speed_idx: usize,
     current_speed: Option<u16>,
     winning_speed: Option<Option<u16>>,
+    consecutive_errors: u32,
     c2_error_sectors: u64,
     css_alerts: u64,
     usb_resets: u64,
@@ -229,6 +232,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
             .truncate(false)
             .open(&cfg.image_path)?;
 
+        let initial_reverse = cfg.outer_first;
         let max_buf = (cfg.chunk_sectors.max(1) as usize) * cfg.mode.wire_sector_size();
         let now = Instant::now();
         let mut engine = Self {
@@ -248,13 +252,14 @@ impl<T: ScsiTransport> RescueEngine<T> {
             instant_mb_s: 0.0,
             phase: Phase::Copy,
             current_lba: 0,
-            reverse: false,
+            reverse: initial_reverse,
             paused: false,
             quit_requested: false,
             skip_phase_requested: false,
             force_reseek_requested: false,
             speed_idx: 0,
             winning_speed: None,
+            consecutive_errors: 0,
             c2_error_sectors: 0,
             css_alerts: 0,
             usb_resets: 0,
@@ -460,6 +465,29 @@ impl<T: ScsiTransport> RescueEngine<T> {
         self.current_speed = mult;
         let kbps = mult.map(|m| self.cfg.disc_family.speed_1x_kbps().saturating_mul(m));
         self.drive.set_read_speed_both(kbps);
+    }
+
+    fn thermal_cooldown_if_needed(&mut self) {
+        if self.cfg.thermal_cooldown_secs == 0 || self.consecutive_errors < 12 {
+            return;
+        }
+        self.consecutive_errors = 0;
+        let secs = self.cfg.thermal_cooldown_secs;
+        self.status_banner = Some(format!("Termisk kølepause ({secs}s)..."));
+        self.log(
+            LogLevel::Warn,
+            format!("Termisk kølepause ({secs}s) + laser-kalibrering efter 12 fejl i træk..."),
+        );
+        self.publish_snapshot(true);
+        let _ = self.drive.recalibrate_laser();
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < deadline && !self.quit_requested {
+            self.poll_commands();
+            thread::sleep(Duration::from_millis(200));
+        }
+        let _ = wait_until_ready(&mut self.drive, Duration::from_secs(12));
+        self.apply_speed(self.current_speed);
+        self.status_banner = None;
     }
 
     fn recalibrate_drive_laser(&mut self) {
