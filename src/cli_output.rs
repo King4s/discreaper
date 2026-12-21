@@ -14,10 +14,10 @@ use crate::tui::format_duration;
 /// Formats and prints the list of detected optical drives.
 pub fn print_drive_list(drives: &[String]) {
     if drives.is_empty() {
-        println!("Ingen optiske drev fundet.");
+        println!("No optical drives found.");
         return;
     }
-    println!("Optiske drev fundet ({}):", drives.len());
+    println!("Optical drives found ({}):", drives.len());
     for drv in drives {
         let dev = normalize_drive_path(drv).unwrap_or_else(|_| drv.clone());
         let detail = match SptiTransport::open(&dev) {
@@ -25,11 +25,11 @@ pub fn print_drive_list(drives: &[String]) {
                 let mut mmc = MmcDrive::new(transport);
                 match mmc.inquiry() {
                     Ok(inq) => inq.display_name(),
-                    Err(e) => format!("Kunne ikke hente INQUIRY: {e}"),
+                    Err(e) => format!("Could not query INQUIRY: {e}"),
                 }
             }
             Err(ScsiError::AccessDenied { .. }) => {
-                "Kør som Administrator for at læse SCSI INQUIRY".to_string()
+                "Run as Administrator to read SCSI INQUIRY".to_string()
             }
             Err(e) => e.to_string(),
         };
@@ -40,50 +40,50 @@ pub fn print_drive_list(drives: &[String]) {
 /// Prints detailed disc information from `probe_disc`.
 pub fn print_disc_info(info: &DiscInfo) {
     println!("=== DiscReaper Probe ===");
-    println!("Drev:       {}", info.device_path);
+    println!("Drive:      {}", info.device_path);
     println!("Model:      {}", info.inquiry.display_name());
-    println!("Profil:     {}", info.profile);
-    println!("Familie:    {}", info.profile.family().name());
+    println!("Profile:    {}", info.profile);
+    println!("Family:     {}", info.profile.family().name());
     println!(
-        "C2-fejl:    {}",
+        "C2 errors:  {}",
         if info.capabilities.c2_pointers_supported {
-            "Understøttet ✓"
+            "Supported"
         } else {
-            "Ikke understøttet"
+            "Not supported"
         }
     );
     if let Some(max_kbps) = info.capabilities.max_read_speed_kbps {
         let mult = max_kbps as f64 / info.profile.family().speed_1x_kbps() as f64;
-        println!("Max fart:   {max_kbps} KB/s (~{mult:.1}x)");
+        println!("Max speed:  {max_kbps} KB/s (~{mult:.1}x)");
     }
     println!(
-        "Sektorer:   {} ({}{})",
+        "Sectors:    {} ({}{})",
         info.total_sectors,
         info.capacity_source,
         if info.capacity_is_estimated {
-            ", estimeret"
+            ", estimated"
         } else {
             ""
         }
     );
     println!("Block size: {} bytes", info.block_size);
     let est_mb = (info.total_sectors * info.block_size as u64) as f64 / (1024.0 * 1024.0);
-    println!("Est. str.:  {est_mb:.1} MiB (ved 2048 B/sektor)");
+    println!("Est. size:  {est_mb:.1} MiB (at 2048 B/sector)");
 
     if !info.tracks.is_empty() {
-        println!("\nSpor ({}):", info.tracks.len());
+        println!("\nTracks ({}):", info.tracks.len());
         for t in &info.tracks {
             let kind = if t.is_data { "DATA" } else { "AUDIO" };
             let len = t.end_lba.saturating_sub(t.start_lba);
             println!(
-                "  #{:02}  {:<5}  LBA {:>7} .. {:>7}  ({len} sektorer)",
+                "  #{:02}  {:<5}  LBA {:>7} .. {:>7}  ({len} sectors)",
                 t.number, kind, t.start_lba, t.end_lba
             );
         }
     }
 
     if !info.warnings.is_empty() {
-        println!("\nAdvarsler:");
+        println!("\nWarnings:");
         for w in &info.warnings {
             println!("  ! {w}");
         }
@@ -92,27 +92,27 @@ pub fn print_disc_info(info: &DiscInfo) {
 
 /// Prints CD ATIP or DVD ADIP / MID manufacturer and disc-rot risk diagnosis.
 pub fn print_media_id(mid: &MediaIdentity) {
-    println!("\n=== Media ID / Holdbarheds-diagnose ===");
-    println!("Kilde:       {}", mid.source);
-    println!("Kode/MID:    {}", mid.code);
-    println!("Producent:   {}", mid.manufacturer);
-    println!("Type/Dye:    {}", mid.dye_or_type);
-    println!("Risiko:      {}", mid.risk.label());
+    println!("\n=== Media ID / Durability Diagnosis ===");
+    println!("Source:       {}", mid.source);
+    println!("Code/MID:     {}", mid.code);
+    println!("Manufacturer: {}", mid.manufacturer);
+    println!("Type/Dye:     {}", mid.dye_or_type);
+    println!("Risk:         {}", mid.risk.label());
 }
 
 /// Prints the quick raw filesystem scan result (ISO 9660/Joliet/UDF) and recommendation.
 pub fn print_content_scan(scan: &ContentScan, fingerprint: &str) {
-    println!("\n=== Hurtig indholds-analyse (rå SCSI) ===");
-    println!("Filsystem:   {}", scan.filesystem);
-    println!("Disknavn:    {}", if scan.volume_label.is_empty() { "(uden navn)" } else { &scan.volume_label });
+    println!("\n=== Quick Content Analysis (raw SCSI) ===");
+    println!("Filesystem:  {}", scan.filesystem);
+    println!("VolumeLabel: {}", if scan.volume_label.is_empty() { "(untitled)" } else { &scan.volume_label });
     if let Some(date) = &scan.creation_date {
-        println!("Dato:        {date}");
+        println!("Date:        {date}");
     }
     if let Some(pub_app) = &scan.publisher_or_app {
-        println!("Udgiver/App: {pub_app}");
+        println!("Publisher:   {pub_app}");
     }
     println!(
-        "Indhold:     {} billeder | {} videoer | {} kryp | {} arkiver | {} musik | {} andet",
+        "Contents:    {} photos | {} videos | {} encrypted | {} archives | {} audio | {} other",
         scan.photo_count,
         scan.video_count,
         scan.encrypted_count,
@@ -126,34 +126,34 @@ pub fn print_content_scan(scan: &ContentScan, fingerprint: &str) {
             .iter()
             .map(|(ext, cnt)| format!("{ext}({cnt})"))
             .collect();
-        println!("Top filtyper: {}", exts.join(", "));
+        println!("Top types:   {}", exts.join(", "));
     }
     if !scan.crypto_hits.is_empty() {
-        println!("Krypto/Entropi-fund:");
+        println!("Crypto/Entropy hits:");
         for hit in &scan.crypto_hits {
             println!("  ! {hit}");
         }
     }
     if scan.scan_errors > 0 {
-        println!("Scan-fejl:   {} ulæselige mappe-sektorer", scan.scan_errors);
+        println!("Scan errors: {} unreadable directory sectors", scan.scan_errors);
     }
     println!("Fingerprint: {fingerprint}");
-    println!("ANBEFALING:  {} — {}", scan.verdict.label(), scan.verdict_reason);
+    println!("VERDICT:     {} - {}", scan.verdict.label(), scan.verdict_reason);
 }
 
 /// Prints up to 100 discovered files directly from the raw ISO/UDF scan without mounting.
 pub fn print_file_list(scan: &ContentScan) {
     if scan.files.is_empty() {
-        println!("\n(Ingen filer aflæst.)");
+        println!("\n(No files read.)");
         return;
     }
-    println!("\nFiler på skiven ({}):", scan.files.len());
+    println!("\nFiles on disc ({}):", scan.files.len());
     for f in scan.files.iter().take(100) {
         let kb = f.size_bytes.div_ceil(1024);
         println!("  [{}] {:>9} KiB  {}", f.category.tag(), kb, f.path);
     }
     if scan.files.len() > 100 {
-        println!("  ... og {} flere filer", scan.files.len() - 100);
+        println!("  ... and {} more files", scan.files.len() - 100);
     }
 }
 

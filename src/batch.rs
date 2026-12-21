@@ -106,7 +106,7 @@ fn sanitize_label(label: &str) -> String {
 }
 
 fn wait_for_disc_present(dev: &str) -> Result<MmcDrive<SptiTransport>> {
-    println!("\nIndsæt næste CD/DVD i {dev} (Ctrl+C for at stoppe batch)...");
+    println!("\nInsert next CD/DVD into {dev} (Ctrl+C to stop batch)...");
     loop {
         if let Ok(transport) = SptiTransport::open(dev) {
             let mut mmc = MmcDrive::new(transport);
@@ -126,7 +126,7 @@ fn wait_for_disc_present(dev: &str) -> Result<MmcDrive<SptiTransport>> {
 }
 
 fn wait_for_disc_removed(dev: &str) {
-    println!("Venter på at skiven tages ud af {dev}...");
+    println!("Waiting for disc to be removed from {dev}...");
     loop {
         if let Ok(transport) = SptiTransport::open(dev) {
             let mut mmc = MmcDrive::new(transport);
@@ -147,16 +147,16 @@ fn wait_for_disc_removed(dev: &str) {
 pub fn run_batch(opts: BatchOptions) -> Result<()> {
     let dev = normalize_drive_path(&opts.drive)?;
     fs::create_dir_all(&opts.out_dir)
-        .with_context(|| format!("Kunne ikke oprette {}", opts.out_dir.display()))?;
+        .with_context(|| format!("Could not create {}", opts.out_dir.display()))?;
     let mut fp_index = index_existing_maps(&opts.out_dir);
     println!(
-        "=== DiscReaper Batch Mode ===\nDrev:       {dev}\nOutput:     {}\nAuto-resume index: {} tidligere mapfiles\nFilter:     {}",
+        "=== DiscReaper Batch Mode ===\nDrive:       {dev}\nOutput:      {}\nAuto-resume index: {} existing mapfiles\nFilter:      {}",
         opts.out_dir.display(),
         fp_index.len(),
         if opts.only_photo_video {
-            "Kun billeder/video"
+            "Photos/videos/encrypted only"
         } else {
-            "Alle skiver"
+            "All discs"
         }
     );
 
@@ -165,7 +165,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
         let info = match probe_disc(&mut mmc, None) {
             Ok(i) => i,
             Err(e) => {
-                println!("Kunne ikke probe skive: {e}");
+                println!("Could not probe disc: {e}");
                 thread::sleep(Duration::from_secs(2));
                 continue;
             }
@@ -183,7 +183,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
 
         let resume_entry = fp_index.get(&fingerprint).cloned();
         let should_dump = if resume_entry.is_some() {
-            println!("AUTO-RESUME: Genkendte skive via fingerprint {fingerprint}!");
+            println!("AUTO-RESUME: Recognized disc via fingerprint {fingerprint}!");
             true
         } else if !opts.only_photo_video {
             true
@@ -197,7 +197,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
 
         if !should_dump {
             println!(
-                "SPRINGER OVER: {} — {} (skubber skuffen ud)",
+                "SKIPPING: {} - {} (ejecting tray)",
                 scan.volume_label, scan.verdict_reason
             );
             append_batch_log(
@@ -278,7 +278,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let snap_worker = snapshot.clone();
         let mut engine = RescueEngine::new(mmc, cfg, sector_map, snap_worker, cmd_rx)
-            .context("Kunne ikke starte redningsmotor i batch")?;
+            .context("Could not start rescue engine in batch mode")?;
         let worker = thread::spawn(move || engine.run());
         if opts.no_tui {
             cli_output::run_plain_progress(snapshot);
@@ -295,7 +295,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
             let sha = if opts.no_hash {
                 None
             } else {
-                println!("Beregner SHA-256...");
+                println!("Computing SHA-256...");
                 compute_sha256(&image_path).ok()
             };
             let summary = format!("{} ({})", info.inquiry.display_name(), info.profile);

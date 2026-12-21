@@ -80,7 +80,7 @@ impl SectorReader for ImageSectorReader {
                 out[..SECTOR_2048].copy_from_slice(payload);
                 Ok(())
             } else {
-                Err(format!("Ugyldig/ikke-data rå CD-sektor ved LBA {lba}"))
+                Err(format!("Invalid/non-data raw CD sector at LBA {lba}"))
             }
         }
     }
@@ -99,12 +99,12 @@ pub enum FileCategory {
 impl FileCategory {
     pub fn tag(self) -> &'static str {
         match self {
-            Self::Photo => "FOTO",
+            Self::Photo => "IMG ",
             Self::Video => "VID ",
-            Self::Audio => "MUS ",
-            Self::Archive => "ARK ",
-            Self::Encrypted => "KRYP",
-            Self::Other => "FIL ",
+            Self::Audio => "AUD ",
+            Self::Archive => "ARC ",
+            Self::Encrypted => "ENC ",
+            Self::Other => "FILE",
         }
     }
 }
@@ -138,11 +138,11 @@ pub enum ContentVerdict {
 impl ContentVerdict {
     pub fn label(self) -> &'static str {
         match self {
-            Self::DumpMedia => "DUMP (billeder/video fundet)",
-            Self::EncryptedOrArchive => "DUMP (krypteret data / arkiver fundet!)",
-            Self::SkipMusic => "SPRING OVER (kun musik)",
-            Self::OtherData => "SPRING OVER (ingen billeder/video/krypto)",
-            Self::Unknown => "UKENDT (filsystem kunne ikke læses)",
+            Self::DumpMedia => "DUMP (photos/videos found)",
+            Self::EncryptedOrArchive => "DUMP (encrypted data / archives found!)",
+            Self::SkipMusic => "SKIP (music only)",
+            Self::OtherData => "SKIP (no photos/videos/encrypted data)",
+            Self::Unknown => "UNKNOWN (filesystem unreadable)",
         }
     }
 }
@@ -243,7 +243,7 @@ pub fn scan_content<R: SectorReader>(
             volume_label: "AUDIO_CD".into(),
             audio_count: tracks.len(),
             verdict: ContentVerdict::SkipMusic,
-            verdict_reason: format!("Ren musik-CD ({} audio-spor, 0 data-spor)", tracks.len()),
+            verdict_reason: format!("Pure audio CD ({} audio tracks, 0 data tracks)", tracks.len()),
             ..Default::default()
         };
     }
@@ -272,17 +272,17 @@ pub fn scan_content<R: SectorReader>(
         (None, None) => {
             if let Some(hint) = entropy::inspect_raw_encrypted_disc(reader) {
                 return ContentScan {
-                    filesystem: "Rå/ukendt (mulig kryptering)".into(),
+                    filesystem: "Raw/unknown (possible encryption)".into(),
                     crypto_hits: vec![hint.label()],
                     verdict: ContentVerdict::EncryptedOrArchive,
-                    verdict_reason: format!("Mulig krypteret rå-disk: {}", hint.label()),
+                    verdict_reason: format!("Possible encrypted raw disc: {}", hint.label()),
                     ..Default::default()
                 };
             }
             return ContentScan {
-                filesystem: "Ukendt/ulæseligt".into(),
+                filesystem: "Unknown/unreadable".into(),
                 verdict: ContentVerdict::Unknown,
-                verdict_reason: "Hverken ISO 9660 eller UDF kunne læses (evt. ridset header)".into(),
+                verdict_reason: "Neither ISO 9660 nor UDF could be read (possibly scratched header)".into(),
                 ..Default::default()
             };
         }
@@ -312,7 +312,7 @@ pub(crate) fn finalize_scan(scan: &mut ContentScan) {
             .next()
             .filter(|e| *e != lower && !e.contains('/') && !e.contains('\\') && e.len() <= 8)
             .map(|e| format!(".{e}"))
-            .unwrap_or_else(|| "(ingen)".into());
+            .unwrap_or_else(|| "(none)".into());
         *ext_counts.entry(ext).or_insert(0) += 1;
 
         if lower.starts_with("video_ts/") || lower.contains("/video_ts/") {
@@ -343,30 +343,30 @@ pub(crate) fn finalize_scan(scan: &mut ContentScan) {
     if scan.is_dvd_video {
         scan.verdict = ContentVerdict::DumpMedia;
         scan.verdict_reason = format!(
-            "DVD-Video fundet ({} video-filer, {} billeder)",
+            "DVD-Video found ({} video files, {} photos)",
             scan.video_count, scan.photo_count
         );
     } else if scan.is_vcd_svcd {
         scan.verdict = ContentVerdict::DumpMedia;
         scan.verdict_reason = format!(
-            "VCD/SVCD video fundet ({} video-filer)",
+            "VCD/SVCD video found ({} video files)",
             scan.video_count
         );
     } else if scan.photo_count > 0 || scan.video_count > 0 {
         scan.verdict = ContentVerdict::DumpMedia;
         let extra = if scan.encrypted_count > 0 || scan.archive_count > 0 {
-            format!(" + {} kryp, {} arkiver", scan.encrypted_count, scan.archive_count)
+            format!(" + {} encrypted, {} archives", scan.encrypted_count, scan.archive_count)
         } else {
             String::new()
         };
         scan.verdict_reason = format!(
-            "{} billeder, {} videoer{extra} ({} musik, {} andet)",
+            "{} photos, {} videos{extra} ({} audio, {} other)",
             scan.photo_count, scan.video_count, scan.audio_count, scan.other_count
         );
     } else if scan.encrypted_count > 0 || scan.archive_count > 0 || !scan.crypto_hits.is_empty() {
         scan.verdict = ContentVerdict::EncryptedOrArchive;
         scan.verdict_reason = format!(
-            "Mulige skjulte/krypterede billeder ({} kryp, {} arkiver, {} fund) — SPRING IKKE OVER!",
+            "Possible hidden/encrypted media ({} encrypted, {} archives, {} hits) - DO NOT SKIP!",
             scan.encrypted_count,
             scan.archive_count,
             scan.crypto_hits.len()
@@ -374,18 +374,18 @@ pub(crate) fn finalize_scan(scan: &mut ContentScan) {
     } else if scan.audio_count > 0 {
         scan.verdict = ContentVerdict::SkipMusic;
         scan.verdict_reason = format!(
-            "Kun musik ({} lydfiler, 0 billeder/video/krypto)",
+            "Music only ({} audio files, 0 photos/videos/encrypted)",
             scan.audio_count
         );
     } else if scan.other_count > 0 {
         scan.verdict = ContentVerdict::OtherData;
         scan.verdict_reason = format!(
-            "Ingen billeder/video/krypto ({} andre filer)",
+            "No photos/videos/encrypted data ({} other files)",
             scan.other_count
         );
     } else {
         scan.verdict = ContentVerdict::Unknown;
-        scan.verdict_reason = "Ingen filer kunne aflæses fra filsystemet".into();
+        scan.verdict_reason = "No files could be read from the filesystem".into();
     }
 }
 

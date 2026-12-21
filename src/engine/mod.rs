@@ -32,12 +32,12 @@ pub enum Phase {
 impl Phase {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Copy => "FASE 1: COPY",
-            Self::Trim => "FASE 2: TRIM",
-            Self::Scrape => "FASE 3: SCRAPE",
-            Self::Hammer => "FASE 4: HAMMER",
-            Self::RawSalvage => "FASE 5: RAW SALVAGE",
-            Self::Done => "FÆRDIG",
+            Self::Copy => "PHASE 1: COPY",
+            Self::Trim => "PHASE 2: TRIM",
+            Self::Scrape => "PHASE 3: SCRAPE",
+            Self::Hammer => "PHASE 4: HAMMER",
+            Self::RawSalvage => "PHASE 5: RAW SALVAGE",
+            Self::Done => "DONE",
         }
     }
 
@@ -280,7 +280,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
         self.log(
             LogLevel::Info,
             format!(
-                "Starter redning: {} ({}) | tilstand={} | {} sektorer",
+                "Starting rescue: {} ({}) | mode={} | {} sectors",
                 self.cfg.drive_path,
                 self.cfg.disc_profile_name,
                 self.cfg.mode.label(),
@@ -290,9 +290,9 @@ impl<T: ScsiTransport> RescueEngine<T> {
 
         if self.cfg.tune_error_recovery {
             match self.drive.set_error_recovery(0, true, false) {
-                Ok(true) => self.log(LogLevel::Info, "Error recovery page (0x01) justeret (TB=1, retries=0)"),
-                Ok(false) => self.log(LogLevel::Info, "Drevet afviste mode page 0x01 — fortsætter med standard"),
-                Err(e) => self.log(LogLevel::Warn, format!("Mode page 0x01 fejl: {e}")),
+                Ok(true) => self.log(LogLevel::Info, "Error recovery page (0x01) tuned (TB=1, retries=0)"),
+                Ok(false) => self.log(LogLevel::Info, "Drive rejected mode page 0x01 - continuing with defaults"),
+                Err(e) => self.log(LogLevel::Warn, format!("Mode page 0x01 error: {e}")),
             }
         }
 
@@ -323,7 +323,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
         } else if !self.quit_requested {
             self.log(
                 LogLevel::Info,
-                "Fast-dump færdig — sprængte Trim/Scrape/Hammer over (klar til mount/gennemsyn).",
+                "Fast dump done - skipped Trim/Scrape/Hammer (ready for mount/review).",
             );
         }
 
@@ -333,7 +333,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
             self.log(
                 LogLevel::Ok,
                 format!(
-                    "Færdig! Gendannet {:.2}% ({}/{}) — dårlige: {}",
+                    "Done! Recovered {:.2}% ({}/{}) - bad: {}",
                     st.recovered_pct(),
                     st.finished,
                     st.total,
@@ -341,7 +341,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 ),
             );
         } else {
-            self.log(LogLevel::Warn, "Afbrudt af bruger — progress gemt i mapfile.");
+            self.log(LogLevel::Warn, "Aborted by user - progress saved to mapfile.");
         }
 
         let _ = self.image.flush();
@@ -411,7 +411,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
         let wire_ss = self.cfg.mode.wire_sector_size();
         let offset = start_lba * img_ss as u64;
         if let Err(e) = self.image.seek(SeekFrom::Start(offset)) {
-            self.log(LogLevel::Error, format!("Seek-fejl ved LBA {start_lba}: {e}"));
+            self.log(LogLevel::Error, format!("Seek error at LBA {start_lba}: {e}"));
             return;
         }
         let res = if img_ss == wire_ss {
@@ -425,7 +425,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
             self.image.write_all(&tmp)
         };
         if let Err(e) = res {
-            self.log(LogLevel::Error, format!("Skrive-fejl ved LBA {start_lba}: {e}"));
+            self.log(LogLevel::Error, format!("Write error at LBA {start_lba}: {e}"));
             return;
         }
         let bytes = (blocks * img_ss) as u64;
@@ -438,10 +438,10 @@ impl<T: ScsiTransport> RescueEngine<T> {
             return false;
         }
         self.usb_resets += 1;
-        self.status_banner = Some("USB/drev reset — genåbner forbindelse...".into());
+        self.status_banner = Some("USB/drive reset - reopening connection...".into());
         self.log(
             LogLevel::Warn,
-            format!("Transport/reset fejl ({err}) — genåbner {}", self.cfg.drive_path),
+            format!("Transport/reset error ({err}) - reopening {}", self.cfg.drive_path),
         );
         self.publish_snapshot(true);
 
@@ -452,7 +452,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     let spd = self.current_speed;
                     self.apply_speed(spd);
                     self.status_banner = None;
-                    self.log(LogLevel::Ok, "Drevforbindelse genoprettet!");
+                    self.log(LogLevel::Ok, "Drive connection restored!");
                     return true;
                 }
             }
@@ -473,10 +473,10 @@ impl<T: ScsiTransport> RescueEngine<T> {
         }
         self.consecutive_errors = 0;
         let secs = self.cfg.thermal_cooldown_secs;
-        self.status_banner = Some(format!("Termisk kølepause ({secs}s)..."));
+        self.status_banner = Some(format!("Thermal cooldown ({secs}s)..."));
         self.log(
             LogLevel::Warn,
-            format!("Termisk kølepause ({secs}s) + laser-kalibrering efter 12 fejl i træk..."),
+            format!("Thermal cooldown ({secs}s) + laser recalibration after 12 consecutive errors..."),
         );
         self.publish_snapshot(true);
         let _ = self.drive.recalibrate_laser();
@@ -491,20 +491,20 @@ impl<T: ScsiTransport> RescueEngine<T> {
     }
 
     fn recalibrate_drive_laser(&mut self) {
-        self.status_banner = Some("Kalibrerer laser (spin down/up)...".into());
+        self.status_banner = Some("Calibrating laser (spin down/up)...".into());
         self.log(
             LogLevel::Info,
-            "Genkalibrerer laser/servo (spin down → spin up) for gammelt/ridset medie...",
+            "Recalibrating laser/servo (spin down -> spin up) for aged/scratched media...",
         );
         self.publish_snapshot(true);
         match self.drive.recalibrate_laser() {
             Ok(()) => {
                 let _ = wait_until_ready(&mut self.drive, Duration::from_secs(12));
                 self.apply_speed(self.current_speed);
-                self.log(LogLevel::Ok, "Laser genkalibreret!");
+                self.log(LogLevel::Ok, "Laser recalibrated!");
             }
             Err(e) => {
-                self.log(LogLevel::Warn, format!("Laser-kalibrering fejlede: {e}"));
+                self.log(LogLevel::Warn, format!("Laser calibration failed: {e}"));
             }
         }
         self.status_banner = None;
@@ -515,7 +515,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
         self.skip_phase_requested = false;
         self.map.meta.current_phase = phase.map_char();
         self.save_map_now();
-        self.log(LogLevel::Info, format!("Skifter til {}", phase.name()));
+        self.log(LogLevel::Info, format!("Switching to {}", phase.name()));
         self.publish_snapshot(true);
     }
 
@@ -526,9 +526,9 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.paused = !self.paused;
                     if self.paused {
                         self.save_map_now();
-                        self.log(LogLevel::Info, "Sat på pause (mapfile gemt).");
+                        self.log(LogLevel::Info, "Paused (mapfile saved).");
                     } else {
-                        self.log(LogLevel::Info, "Genoptaget.");
+                        self.log(LogLevel::Info, "Resumed.");
                     }
                     self.publish_snapshot(true);
                 }
@@ -538,7 +538,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.apply_speed(next);
                     self.log(
                         LogLevel::Info,
-                        format!("Hastighed sat til {}", format_speed_label(next)),
+                        format!("Speed set to {}", format_speed_label(next)),
                     );
                 }
                 EngineCommand::FlipDirection => {
@@ -546,19 +546,19 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.log(
                         LogLevel::Info,
                         format!(
-                            "Læseretning skiftet til {}",
-                            if self.reverse { "BAGLÆNS" } else { "FORLÆNS" }
+                            "Read direction switched to {}",
+                            if self.reverse { "REVERSE" } else { "FORWARD" }
                         ),
                     );
                 }
                 EngineCommand::NextPhase => {
                     self.skip_phase_requested = true;
-                    self.log(LogLevel::Warn, "Bruger sprang til næste fase.");
+                    self.log(LogLevel::Warn, "User skipped to next phase.");
                 }
                 EngineCommand::ForceReseek => {
                     self.force_reseek_requested = true;
                     self.perform_laser_reseek(self.current_lba);
-                    self.log(LogLevel::Info, "Manuel laser re-seek udført.");
+                    self.log(LogLevel::Info, "Manual laser re-seek completed.");
                 }
                 EngineCommand::RecalibrateLaser => {
                     self.recalibrate_drive_laser();
@@ -566,8 +566,8 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 EngineCommand::EjectToggle => {
                     let res = self.drive.start_stop_unit(true);
                     match res {
-                        Ok(()) => self.log(LogLevel::Warn, "Skuffe skubbet ud."),
-                        Err(e) => self.log(LogLevel::Error, format!("Eject fejlede: {e}")),
+                        Ok(()) => self.log(LogLevel::Warn, "Tray ejected."),
+                        Err(e) => self.log(LogLevel::Error, format!("Eject failed: {e}")),
                     }
                 }
                 EngineCommand::Quit => {
@@ -606,7 +606,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
         self.map.meta.current_pos_lba = self.current_lba;
         self.map.meta.current_phase = self.phase.map_char();
         if let Err(e) = self.map.save_atomic(&self.cfg.map_path) {
-            self.log(LogLevel::Error, format!("Kunne ikke gemme mapfile: {e}"));
+            self.log(LogLevel::Error, format!("Could not save mapfile: {e}"));
         }
         self.last_save = Instant::now();
     }

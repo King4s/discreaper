@@ -138,7 +138,7 @@ pub fn analyze_damage(
     sector_size: u64,
 ) -> Result<DamageReport> {
     let mut reader = ImageSectorReader::open(image_path, sector_size)
-        .with_context(|| format!("Kunne ikke åbne image {}", image_path.display()))?;
+        .with_context(|| format!("Could not open image {}", image_path.display()))?;
     let scan = scan_content(&mut reader, session_start_lba, &[], 512);
     Ok(evaluate_damage(scan, map))
 }
@@ -175,20 +175,20 @@ pub fn write_report_file(
 ) -> io::Result<()> {
     let st = map.stats();
     let mut out = String::new();
-    out.push_str("=== DiscReaper Rapport ===\n");
+    out.push_str("=== DiscReaper Report ===\n");
     out.push_str(&format!("Image:       {}\n", image_path.display()));
-    out.push_str(&format!("Disk:        {disc_summary}\n"));
+    out.push_str(&format!("Disc:        {disc_summary}\n"));
     if !fingerprint.is_empty() {
         out.push_str(&format!("Fingerprint: {fingerprint}\n"));
     }
     out.push_str(&format!(
-        "Reddet:      {:.3}% ({}/{} sektorer)\n",
+        "Recovered:   {:.3}% ({}/{} sectors)\n",
         st.recovered_pct(),
         st.finished,
         st.total
     ));
     out.push_str(&format!(
-        "Tilstand:    +{} god | -{} dårlig | ?{} uprøvet | *{} trim | /{} scrape\n",
+        "Status:      +{} good | -{} bad | ?{} untried | *{} trim | /{} scrape\n",
         st.finished, st.bad, st.untried, st.non_trimmed, st.non_scraped
     ));
     if let Some(hash) = sha256 {
@@ -196,13 +196,13 @@ pub fn write_report_file(
     }
 
     if let Some(dmg) = damage {
-        out.push_str(&format!("\nFilsystem:   {}\n", dmg.scan.filesystem));
+        out.push_str(&format!("\nFilesystem:  {}\n", dmg.scan.filesystem));
         out.push_str(&format!("VolumeLabel: {}\n", dmg.scan.volume_label));
         if let Some(d) = &dmg.scan.creation_date {
-            out.push_str(&format!("Dato:        {d}\n"));
+            out.push_str(&format!("Date:        {d}\n"));
         }
         out.push_str(&format!(
-            "Filer:       {} billeder, {} videoer, {} kryp, {} arkiver, {} musik, {} andet\n",
+            "Files:       {} photos, {} videos, {} encrypted, {} archives, {} audio, {} other\n",
             dmg.scan.photo_count,
             dmg.scan.video_count,
             dmg.scan.encrypted_count,
@@ -211,7 +211,7 @@ pub fn write_report_file(
             dmg.scan.other_count
         ));
         out.push_str(&format!(
-            "Beskadigede: {} billeder, {} videoer, {} kryp, {} arkiver, {} musik, {} andet\n",
+            "Damaged:     {} photos, {} videos, {} encrypted, {} archives, {} audio, {} other\n",
             dmg.damaged_photos,
             dmg.damaged_videos,
             dmg.damaged_encrypted,
@@ -220,10 +220,10 @@ pub fn write_report_file(
             dmg.damaged_other
         ));
         if dmg.damaged_count() > 0 {
-            out.push_str("\nRammede filer:\n");
+            out.push_str("\nAffected files:\n");
             for fh in dmg.files.iter().filter(|f| f.is_damaged()) {
                 out.push_str(&format!(
-                    "  [{}] {:>6.2}%  mangler {:>6} sek ({:>6} bad)  {}\n",
+                    "  [{}] {:>6.2}%  missing {:>6} sec ({:>6} bad)  {}\n",
                     fh.file.category.tag(),
                     fh.health_pct,
                     fh.missing_sectors,
@@ -232,7 +232,7 @@ pub fn write_report_file(
                 ));
             }
         } else {
-            out.push_str("\nAlle fundne filer er 100% intakte!\n");
+            out.push_str("\nAll discovered files are 100% intact!\n");
         }
     }
 
@@ -248,11 +248,11 @@ pub fn write_report_file(
 
 pub fn print_damage_summary(damage: &DamageReport) {
     println!(
-        "\n=== Filskade-rapport ({} / {}) ===",
+        "\n=== File Damage Report ({} / {}) ===",
         damage.scan.filesystem, damage.scan.volume_label
     );
     println!(
-        "Filer i alt:   {} billeder | {} videoer | {} kryp | {} arkiver | {} musik | {} andet",
+        "Total files:   {} photos | {} videos | {} encrypted | {} archives | {} audio | {} other",
         damage.scan.photo_count,
         damage.scan.video_count,
         damage.scan.encrypted_count,
@@ -261,7 +261,7 @@ pub fn print_damage_summary(damage: &DamageReport) {
         damage.scan.other_count
     );
     println!(
-        "Beskadigede:   {} billeder | {} videoer | {} kryp | {} arkiver | {} musik | {} andet",
+        "Damaged:       {} photos | {} videos | {} encrypted | {} archives | {} audio | {} other",
         damage.damaged_photos,
         damage.damaged_videos,
         damage.damaged_encrypted,
@@ -271,12 +271,12 @@ pub fn print_damage_summary(damage: &DamageReport) {
     );
     let damaged: Vec<&FileHealth> = damage.files.iter().filter(|f| f.is_damaged()).collect();
     if damaged.is_empty() {
-        println!("Resultat:      Alle fundne filer er 100% intakte ✓");
+        println!("Result:        All discovered files are 100% intact");
     } else {
-        println!("\nRammede filer (viser op til 30):");
+        println!("\nAffected files (showing up to 30):");
         for fh in damaged.iter().take(30) {
             println!(
-                "  [{}] {:>6.2}%  mangler {:>6} sek  {}",
+                "  [{}] {:>6.2}%  missing {:>6} sec  {}",
                 fh.file.category.tag(),
                 fh.health_pct,
                 fh.missing_sectors,
@@ -284,7 +284,7 @@ pub fn print_damage_summary(damage: &DamageReport) {
             );
         }
         if damaged.len() > 30 {
-            println!("  ... og {} flere i .report.txt", damaged.len() - 30);
+            println!("  ... and {} more in .report.txt", damaged.len() - 30);
         }
     }
 }
@@ -306,10 +306,10 @@ pub fn mount_iso(image_path: &Path) -> Result<Option<String>> {
     let out = Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])
         .output()
-        .context("Kunne ikke starte PowerShell til Mount-DiskImage")?;
+        .context("Could not start PowerShell for Mount-DiskImage")?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(anyhow!("Mount-DiskImage fejlede: {}", stderr.trim()));
+        return Err(anyhow!("Mount-DiskImage failed: {}", stderr.trim()));
     }
     let letter = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if letter.is_empty() {
@@ -328,10 +328,10 @@ pub fn unmount_iso(image_path: &Path) -> Result<()> {
     let out = Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])
         .output()
-        .context("Kunne ikke starte PowerShell til Dismount-DiskImage")?;
+        .context("Could not start PowerShell for Dismount-DiskImage")?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(anyhow!("Dismount-DiskImage fejlede: {}", stderr.trim()));
+        return Err(anyhow!("Dismount-DiskImage failed: {}", stderr.trim()));
     }
     Ok(())
 }

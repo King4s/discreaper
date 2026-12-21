@@ -58,71 +58,71 @@ pub fn build_advice(
     let is_video_disc = damage.is_some_and(|d| d.scan.is_dvd_video || d.scan.is_vcd_svcd);
     let act_dvd_mp4 = SuggestedAction {
         kind: ActionKind::ConvertDvdMp4,
-        label: "🎬 Konvertér DVD → Cloud MP4".into(),
-        cli_hint: format!("discreaper to-mp4 {img_q} -o D:\\Film"),
+        label: "Convert DVD -> Cloud MP4".into(),
+        cli_hint: format!("discreaper to-mp4 {img_q} -o D:\\Movies"),
     };
     let act_extract = SuggestedAction {
         kind: ActionKind::ExtractMedia,
-        label: "📂 Udpak foto/video/kryp".into(),
-        cli_hint: format!("discreaper extract {img_q} -o D:\\Reddede"),
+        label: "Extract media & encrypted".into(),
+        cli_hint: format!("discreaper extract {img_q} -o D:\\Extracted"),
     };
     let act_rescue = SuggestedAction {
         kind: ActionKind::OpenFilesRescue,
-        label: "⚡ Vælg & red ramte filer".into(),
+        label: "Pick & rescue damaged files".into(),
         cli_hint: format!("discreaper rescue {drive} {img_q} --retries 15 --stop-after-stale 3"),
     };
     let act_mount = SuggestedAction {
         kind: ActionKind::MountExplorer,
-        label: "🔍 Mount & åbn i Stifinder".into(),
+        label: "Mount & open in Explorer".into(),
         cli_hint: format!("Mount-DiskImage -ImagePath {img_q}"),
     };
     let act_hammer = SuggestedAction {
         kind: ActionKind::RunFullHammer,
-        label: "🔨 Kør fuld Trim/Scrape/Hammer".into(),
+        label: "Run full Trim/Scrape/Hammer".into(),
         cli_hint: format!("discreaper dump {drive} -o {img_q} --retries 15 --stop-after-stale 3"),
     };
     let act_carve = SuggestedAction {
         kind: ActionKind::OpenCarver,
-        label: "🕵 Kør File Carver".into(),
+        label: "Run File Carver".into(),
         cli_hint: format!("discreaper carve {img_q} -o D:\\Carved"),
     };
     let act_merge = SuggestedAction {
         kind: ActionKind::OpenMerge,
-        label: "🔀 Flet med andet drev".into(),
-        cli_hint: format!("discreaper merge {img_q} dump_drev2.iso -o master.iso"),
+        label: "Merge with another drive".into(),
+        cli_hint: format!("discreaper merge {img_q} dump_drive2.iso -o master.iso"),
     };
     let act_html = SuggestedAction {
         kind: ActionKind::OpenHtmlReport,
-        label: "🌐 Åbn HTML-rapport".into(),
+        label: "Open HTML Report".into(),
         cli_hint: format!("discreaper report {img_q} --html --sha256"),
     };
     let act_eject = SuggestedAction {
         kind: ActionKind::EjectNextDisc,
-        label: "⏏ Eject & næste skive".into(),
-        cli_hint: "Indsæt næste skive og kør probe/dump".into(),
+        label: "Eject & next disc".into(),
+        cli_hint: "Insert the next disc and run probe/dump".into(),
     };
 
     let (tone, headline, mut explanation, mut actions) = if remaining == 0 && has_files {
         (
             AdviceTone::Ok,
-            "✓ 100% reddet! Alle sektorer er intakte.".into(),
-            "Hele skiven blev læst fejlfrit. Udpak billeder/videoer/krypterede filer eller gennemse ISO'en i Stifinder.".into(),
+            "100% recovered! All sectors are intact.".into(),
+            "The entire disc was read cleanly. Extract photos/videos/encrypted files or browse the ISO in Explorer.".into(),
             vec![act_extract, act_mount, act_html, act_eject],
         )
     } else if remaining == 0 && !has_files {
         (
             AdviceTone::Info,
-            "✓ 100% aflæst, men intet normalt filsystem fundet.".into(),
-            "Alle sektorer er læst, men ISO 9660/UDF kunne ikke aflæses (evt. rå/krypteret disk eller specielt format). Prøv File Carver for at finde skjulte foto/video-signaturer.".into(),
+            "100% read, but no standard filesystem found.".into(),
+            "All sectors were read, but ISO 9660/UDF could not be parsed (possibly raw/encrypted disc or proprietary format). Try File Carver to locate hidden photo/video signatures.".into(),
             vec![act_carve, act_html, act_eject],
         )
     } else if fast_only && (stats.non_trimmed > 0 || stats.untried > 0) {
         if has_files && damaged_important == 0 {
             (
                 AdviceTone::Ok,
-                "✓ Hurtig dump færdig — INGEN vigtige filer ramt!".into(),
+                "Fast dump complete - NO important files affected!".into(),
                 format!(
-                    "{} sektorer blev sprunget over, men de rammer ikke nogen billeder, videoer, krypterede filer eller arkiver. Du kan trygt udpakke nu og spare tiden!",
+                    "{} sectors were skipped, but none overlap any photos, videos, encrypted files, or archives. You can safely extract now and save time!",
                     stats.non_trimmed + stats.untried
                 ),
                 vec![act_extract, act_mount, act_html, act_eject],
@@ -131,16 +131,16 @@ pub fn build_advice(
             (
                 AdviceTone::Warn,
                 format!(
-                    "⚡ Hurtig dump færdig — {damaged_important} vigtige filer ramt af ridser."
+                    "Fast dump complete - {damaged_important} important files affected by scratches."
                 ),
-                "Defekte områder blev sprunget over. Start med at kigge i [Filer & Rescue] (eller mount i Stifinder), markér præcis de filer der betyder noget, og kør kirurgisk Hammer kun på dem.".into(),
+                "Damaged areas were skipped. Open [Files & Rescue] (or mount in Explorer), select only the files you care about, and run surgical Hammer on those sectors.".into(),
                 vec![act_rescue, act_mount, act_hammer, act_extract],
             )
         } else {
             (
                 AdviceTone::Warn,
-                "⚠ Hurtig dump færdig — filsystem-header ligger i et ridset område.".into(),
-                "ISO/UDF kunne ikke læses endnu. Kør fuld Trim/Scrape/Hammer for at redde starten af skiven — eller kør File Carver direkte på det, der allerede er læst.".into(),
+                "Fast dump complete - filesystem header lies in a scratched area.".into(),
+                "ISO/UDF could not be parsed yet. Run full Trim/Scrape/Hammer to recover the start of the disc, or run File Carver directly on the data already read.".into(),
                 vec![act_hammer, act_carve],
             )
         }
@@ -148,30 +148,30 @@ pub fn build_advice(
         (
             AdviceTone::Ok,
             format!(
-                "✓ Færdig! {} dårlige sektorer, men 0 billeder/video/krypto ramt.",
+                "Done! {} bad sectors, but 0 photos/videos/encrypted files affected.",
                 stats.bad
             ),
-            "Alle vigtige filer er 100% intakte (fejlene ligger kun i tom plads eller uvigtige filer). Udpak og gå videre til næste skive!".into(),
+            "All important files are 100% intact (errors are only in empty space or non-media files). Extract and move on to the next disc!".into(),
             vec![act_extract, act_mount, act_html, act_eject],
         )
     } else if has_files && damaged_important > 0 {
         (
             AdviceTone::Warn,
             format!(
-                "⚠ {} dårlige sektorer tilbage — rammer {damaged_important} vigtige filer.",
+                "{} bad sectors remaining - affecting {damaged_important} important files.",
                 stats.bad
             ),
-            "Tip: (1) Prøv kirurgisk redning på kun de valgte filer, (2) puds skiven forsigtigt / skift til et andet optisk drev og flet med Merge, eller (3) udpak delvist reddede filer nu (JPG/video kan ofte stadig åbnes!).".into(),
+            "Tips: (1) Try surgical rescue on selected files only, (2) gently clean the disc / switch to another optical drive and use Merge, or (3) extract partial files now (JPEGs/videos often still open!).".into(),
             vec![act_rescue, act_extract, act_merge, act_carve],
         )
     } else {
         (
             AdviceTone::Warn,
             format!(
-                "⚠ {} dårlige sektorer tilbage — intet filsystem fundet.",
+                "{} bad sectors remaining - no filesystem found.",
                 stats.bad
             ),
-            "Kør File Carver for at hente JPEG/PNG/MP4/AVI direkte fra rå sektorer, eller prøv et andet drev og flet med Merge.".into(),
+            "Run File Carver to recover JPEG/PNG/MP4/AVI directly from raw sectors, or try another drive and combine dumps with Merge.".into(),
             vec![act_carve, act_merge, act_hammer],
         )
     };
@@ -187,13 +187,13 @@ pub fn build_advice(
         };
         actions.insert(insert_at, act_dvd_mp4);
         explanation.push_str(
-            " DVD-Video/VCD opdaget — kan konverteres direkte til Cloud-klar H.264 MP4!",
+            " DVD-Video/VCD detected - can be converted directly to Cloud-ready H.264 MP4!",
         );
     }
 
     if css_alerts > 0 {
         explanation.push_str(&format!(
-            " Bemærk: {css_alerts} CSS-beskyttede sektorer (kommerciel købe-DVD) blev registreret."
+            " Note: {css_alerts} CSS-protected sectors (commercial DVD) were detected."
         ));
     }
 
@@ -207,13 +207,13 @@ pub fn build_advice(
 
 /// Prints clear next-step suggestions and copy-pasteable commands in the CLI.
 pub fn print_cli_advice(advice: &NextStepAdvice) {
-    println!("\n=== Forslag til næste skridt ===");
+    println!("\n=== Suggested Next Steps ===");
     println!("{}", advice.headline);
     println!("{}", advice.explanation);
     if !advice.actions.is_empty() {
-        println!("\nAnbefalede handlinger:");
+        println!("\nRecommended actions:");
         for (i, a) in advice.actions.iter().enumerate() {
-            println!("  {}. {}  →  {}", i + 1, a.label, a.cli_hint);
+            println!("  {}. {}  ->  {}", i + 1, a.label, a.cli_hint);
         }
     }
 }

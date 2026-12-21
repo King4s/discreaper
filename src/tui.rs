@@ -133,7 +133,7 @@ fn draw_dashboard(frame: &mut Frame<'_>, snap: &EngineSnapshot) {
 }
 
 fn draw_header(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
-    let dir = if snap.reverse { "◄ BAGLÆNS" } else { "FORLÆNS ►" };
+    let dir = if snap.reverse { "< REV" } else { "FWD >" };
     let eta = snap
         .eta_secs
         .map(format_duration)
@@ -155,7 +155,7 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            "| {} | {} | {} | Tid {} | ETA {}",
+            "| {} | {} | {} | Time {} | ETA {}",
             snap.mode_label,
             snap.speed_label,
             dir,
@@ -166,7 +166,7 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
 
     if snap.paused {
         spans.push(Span::styled(
-            "  [PAUSE] ",
+            "  [PAUSED] ",
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Yellow)
@@ -174,7 +174,7 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
         ));
     } else if snap.finished {
         spans.push(Span::styled(
-            "  [FÆRDIG - TRYK EN TAST] ",
+            "  [DONE - PRESS ANY KEY] ",
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Green)
@@ -208,7 +208,7 @@ fn draw_stats(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" Reddet {:.3}%  (LBA {}/{}) ", pct, snap.current_lba, snap.stats.total)),
+                .title(format!(" Recovered {:.3}%  (LBA {}/{}) ", pct, snap.current_lba, snap.stats.total)),
         )
         .gauge_style(Style::default().fg(Color::Green).bg(Color::DarkGray))
         .ratio(pct / 100.0);
@@ -216,24 +216,24 @@ fn draw_stats(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
 
     let st = &snap.stats;
     let line1 = Line::from(vec![
-        Span::styled(format!(" + God: {} ", st.finished), Style::default().fg(Color::Green)),
-        Span::styled(format!(" | - Dårlig: {} ", st.bad), Style::default().fg(Color::Red)),
-        Span::styled(format!(" | ? Uprøvet: {} ", st.untried), Style::default().fg(Color::Gray)),
+        Span::styled(format!(" + Good: {} ", st.finished), Style::default().fg(Color::Green)),
+        Span::styled(format!(" | - Bad: {} ", st.bad), Style::default().fg(Color::Red)),
+        Span::styled(format!(" | ? Untried: {} ", st.untried), Style::default().fg(Color::Gray)),
         Span::styled(format!(" | * Trim: {} ", st.non_trimmed), Style::default().fg(Color::Yellow)),
         Span::styled(
             format!(" | / Scrape: {} ", st.non_scraped),
             Style::default().fg(Color::Rgb(255, 140, 0)),
         ),
         Span::raw(format!(
-            " | {:.2} MB/s (snit {:.2})",
+            " | {:.2} MB/s (avg {:.2})",
             snap.instant_mb_s, snap.avg_mb_s
         )),
     ]);
 
     let line2 = Line::from(vec![
-        Span::raw(format!(" Runde: {} | ", snap.pass_count)),
+        Span::raw(format!(" Pass: {} | ", snap.pass_count)),
         Span::styled(
-            format!("C2-fejl: {} ", snap.c2_error_sectors),
+            format!("C2 errors: {} ", snap.c2_error_sectors),
             Style::default().fg(if snap.c2_error_sectors > 0 {
                 Color::Yellow
             } else {
@@ -241,7 +241,7 @@ fn draw_stats(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
             }),
         ),
         Span::styled(
-            format!("| CSS-advarsler: {} ", snap.css_alerts),
+            format!("| CSS alerts: {} ", snap.css_alerts),
             Style::default().fg(if snap.css_alerts > 0 {
                 Color::Red
             } else {
@@ -265,7 +265,7 @@ fn draw_stats(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
 fn draw_heatmap(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(" Sektor-kort [■ God  ■ Uprøvet  ■ Trim  ■ Scrape  ■ Dårlig  ■ Aktivt hoved] ");
+        .title(" Sector Map [■ Good  ■ Untried  ■ Trim  ■ Scrape  ■ Bad  ■ Active Head] ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -321,7 +321,7 @@ fn draw_heatmap(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
 fn draw_logs(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(" SCSI Sense & Hændelseslog ");
+        .title(" SCSI Sense & Event Log ");
     let inner = block.inner(area);
     let visible = inner.height as usize;
 
@@ -354,9 +354,9 @@ fn draw_logs(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
 
 fn draw_footer(frame: &mut Frame<'_>, area: Rect, snap: &EngineSnapshot) {
     let text = if snap.finished {
-        " Tryk en vilkårlig tast for at vende tilbage til terminalen "
+        " Press any key to return to the terminal "
     } else {
-        " [P] Pause  [S] Hastighed  [R] Retning  [N] Næste fase  [K] Re-Seek  [C] Kalibrer  [E] Eject  [Q] Gem & Afslut "
+        " [P] Pause  [S] Speed  [R] Direction  [N] Next Phase  [K] Re-Seek  [C] Calibrate  [E] Eject  [Q] Save & Quit "
     };
     let bar = Paragraph::new(text).style(
         Style::default()

@@ -1,85 +1,114 @@
-# DiscReaper v0.5 — RAW SCSI Optical Recovery Lab
+# DiscReaper v0.6 — RAW SCSI Optical Recovery Lab
 
-Hardcore Windows raw SCSI/SPTI direkte CD/DVD-læser og professionelt redningsværktøj i Rust — med **Retro Hardware-Lab GUI**, live terminal TUI, File Carver, Multi-Drive Merge og CD Mode-1 EDC-verificering.
+Hardcore Windows raw SCSI/SPTI direct-read CD/DVD recovery tool written in Rust — built to rescue old, scratched, or degrading optical media where standard Windows copying gives up. Includes a **Dark / Retro Hardware-Lab GUI**, live terminal TUI, Forensic File Carver, Multi-Drive Merge, DVD-Video → Cloud MP4 converter, and automatic Google Photos / iCloud date preservation.
 
-## GUI (`discreaper.exe` uden argumenter eller `discreaper.exe gui`)
+## Features
 
-Vælg mellem 4 temaer i toppen: **`DARK`** (standard dark mode), **`CRT GREEN`**, **`AMBER`** og **`WIN98`**:
-- **Admin-indikator + ét-klik elevation**, **husket konfiguration** (`%APPDATA%\DiscReaper\config.ini`), **diskplads-tjek**, **dublet-/allerede-dumpet advarsel** (via fingerprint), **lydsignal når færdig** (`🔔`), **non-blocking async probe**, **fil-liste før dump** og **automatisk TXT + HTML-rapport**.
-- **1. PROBE & DUMP**: Raw SCSI probe, Media ID/disc-rot diagnose, billeder/video/musik-tjek, fast dump, yderkant-først, per-sektor fart-sweep og kølepause.
-- **2. LIVE MONITOR**: Live **cirkulært optisk skivekort** (skiftbar til 2D Matrix) med animeret cyan laserhoved, segmenteret progressbar, kontrol-deck og SCSI Sense-konsol.
-- **3. FILER & RESCUE**: Indlæs `.iso/.bin`, filtrér & søg, mount/åbn i Stifinder, markér besk. billeder/video, kør kirurgisk redning, udpak filer direkte eller åbn den interaktive HTML-rapport.
-- **4. CARVE & MERGE**: Forensic File Carver (redder foto/video uden filsystem) og Multi-Drive Merge (flet 2 dumps fra forskellige lasere).
-- **5. STAK / BATCH**: Start stak-mode med auto-skip af musik, auto-resume via fingerprint og auto-eject.
-- **6. DVD → MP4**: Konvertér gamle DVD-Video (`.iso/.bin` eller `VIDEO_TS`/VOB/VCD) direkte til **Cloud-klar H.264 MP4** (Google Photos, iCloud, OneDrive, TV, mobil), **Smooth 50/60fps** (bob deinterlace til videokameraer) eller **tabsfri MKV** via `ffmpeg`.
+### Raw Hardware Recovery Engine
+- **Direct Windows SPTI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`)**: Bypasses Windows filesystem caching and retry limits, using a 4096-byte page-aligned DMA buffer for reliable USB-to-SATA bridge operation.
+- **Universal CD & DVD support**:
+  - `data` (`2048 B`): Data CD, DVD, Blu-ray (`READ(12)` with automatic `FUA` and `READ(10)` fallback).
+  - `raw` (`2352 B`): Raw `READ CD (0xBE)` with automatic `.cue` sheet generation.
+  - `raw-c2` (`2352 B + 294 B C2`): Raw CD reading with C2 error pointers and multi-read majority voting.
+  - `auto`: Automatically selects the best mode from disc profile, track table, and file extension.
+- **5-Phase Rescue Engine + Per-Sector Speed Sweep**:
+  1. `Copy`: Fast chunk sweep with adaptive skipping over bad regions (`--skip` → `--max-skip`).
+  2. `Trim`: Single-sector boundary trimming forward and backward (`*` → `/`).
+  3. `Scrape`: Drops to 4x speed and reads remaining sectors one-by-one (`/` → `-`).
+  4. `Hammer`: Retries bad sectors (`--retries`, `--infinite`, or `--stop-after-stale N`), flips direction each pass, performs **laser re-seek** against a known-good sector with FUA, **sweeps speeds (`4x → 2x → 8x → 1x → 16x → MAX`) over the same sector** via both `SET CD SPEED (0xBB)` and `SET STREAMING (0xB6)`, remembers the disc's **sweet-spot speed**, performs **laser recalibration** (spin down/up), and runs **thermal cooldown pauses** (`--cooldown-secs`) after 12 consecutive errors.
+  5. `Raw Salvage` (`--salvage-raw`): Optional raw 2352 B → 2048 B extraction attempt on remaining bad Data CD sectors.
+- **Software CD Mode-1 EDC (CRC-32)**: Promotes majority-voted raw Mode-1 sectors to `Finished (+)` as soon as ECMA-130 EDC passes.
+- **`--outer-first`**: Attacks the outer edge first (ideal for discs affected by outer-edge disc-rot).
+- **GNU `ddrescue`-compatible `.map` files & Multi-Drive Resume**: Saved atomically every 5 seconds. Move the same disc to another optical drive with a different laser and resume only the missing sectors.
+- **Automatic USB Reset Recovery**: Reopens the device handle and waits for `TEST UNIT READY` on transport timeouts.
 
-## Pro-funktioner (CLI + GUI)
+### Diagnostics, Forensics & Cloud Tools
+- **Media ID / ATIP / ADIP Diagnosis (`probe`)**: Reads CD-R ATIP or DVD±R/RW MID to identify manufacturer, dye, and disc-rot risk (e.g., Verbatim MCC/AZO, Taiyo Yuden, CMC, Princo).
+- **Content Scanner + Encrypted Data & Entropy Detection (`probe` / `--list-files` / `--only-photo-video`)**:
+  - Parses Audio CD TOC, ISO 9660 + Joliet (multisession), and UDF directly over raw SCSI without mounting.
+  - Detects encrypted archives & containers (**encrypted ZIP, RAR, 7z, OpenPGP/GPG, AxCrypt, KeePass, LUKS, BitLocker, OpenSSL `Salted__`**) and runs **Shannon entropy (`>= 7.85 bits/byte`)** checks on the 8 largest non-media files and unreadable raw discs (TrueCrypt/VeraCrypt) so encrypted photos are never skipped.
+- **Next-Step Advisor**: Evaluates each finished dump/rescue and presents prioritized 1-click actions (GUI) and copy-pasteable commands (CLI).
+- **Interactive Fast-Dump → Mount → Surgical Rescue (`dump --fast` + `rescue`)**: Skip bad sectors first, mount the ISO to browse in Explorer, select only the damaged files that matter, and run targeted Hammer on those exact sectors.
+- **Forensic File Carver (`carve`)**: Recovers JPEG (with EXIF date), PNG, MP4/MOV, AVI, MPEG/VOB, and TIFF/CR2 directly from raw sectors even when the filesystem is completely dead.
+- **Fault-Tolerant Extractor (`extract`)**: Extracts files directly into `intact/` and `partial/` without aborting on unreadable sectors, **preserving original ISO/UDF timestamps** and injecting EXIF `DateTimeOriginal` into JPEGs that lack EXIF.
+- **Multi-Drive Merge (`merge`)**: Combines multiple `.iso/.bin` + `.map` dumps of the same disc into a single master image.
+- **DVD-Video / VOB / VCD → Cloud MP4 / MKV (`to-mp4`)**: Streams VTS title sets directly into `ffmpeg` with fault-tolerant flags (`bwdif` deinterlacing, `libx264`, AAC 192k, `+faststart`), automatic disc-date `creation_time`, or `--preset smooth50` (50/60fps bob deinterlace) / `--preset lossless-mkv`.
+- **Google Photos / iCloud Date Stamper (`set-date`)**: Losslessly writes `creation_time` into MP4/MOV/M4V/MKV (`ffmpeg -c copy`), injects EXIF `DateTimeOriginal` into JPEGs missing EXIF, and updates Windows `CreationTime` / `LastWriteTime`.
+- **Interactive HTML Report (`report --html`)**: Self-contained report with an area-proportional circular CD/DVD spiral map, LBA/file hover tooltip, filterable table, and SHA-256 checksum.
 
-- **Rå Windows SPTI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`)** med 4096-byte page-aligned DMA-buffer og automatisk USB-reset/reopen.
-- **Media ID / ATIP / ADIP diagnose** (`probe`): Aflæser CD-R ATIP eller DVD±R MID og viser producent samt *disc-rot*-risiko.
-- **Smart rå indholds-scanner + krypto/entropi-detektion** (`probe` / `probe --list-files` / `--only-photo-video`):
-  - Audio-CD (TOC), ISO 9660 + Joliet (multisession) og UDF med billeder/video/krypteret/arkiver/musik-optælling, **top filtyper** og SHA-256 fingerprint.
-  - Genkender krypterede arkiver og containere (**krypteret ZIP, RAR, 7z, GPG/PGP, AxCrypt, KeePass, LUKS, BitLocker, OpenSSL `Salted__`**) samt **Shannon-entropi (`≥ 7.85 bits/byte`)** på både de 8 største ikke-mediefiler og rå headerløse diske (TrueCrypt/VeraCrypt) — så krypterede billeder **aldrig** springes over!
-- **5-faset motor + per-sektor fart-sweep + termisk beskyttelse**:
-  - `Copy` → `Trim` → `Scrape` → `Hammer` (+ valgfri `Raw Salvage`).
-  - Sweeper **`4x → 2x → 8x → 1x → 16x → MAX`** hen over *samme sektor* via `SET CD SPEED (0xBB)` + `SET STREAMING (0xB6)`.
-  - Husker skivens **sweet-spot** hastighed, kører **laser-genkalibrering** (`spin down → spin up`), og holder **termisk kølepause** (`--cooldown-secs`) efter 12 fejl i træk.
-  - **`--outer-first`**: Angriber yderkanten først (godt mod *disc-rot*).
-- **Software CD Mode-1 EDC (CRC-32)**: Når majority voting på rå CD-læsninger rammer gyldig ECMA-130 EDC, promoveres sektoren direkte til `Finished (+)`.
-- **Forensic File Carver (`carve`)**: Redder JPEG (inkl. EXIF-dato), PNG, MP4/MOV, AVI, MPEG/VOB og TIFF/CR2 direkte fra rå sektorer selv ved 100% dødt filsystem.
-- **Fejl-tolerant fil-udpakning (`extract`)**: Kopierer direkte til `intakte/` og `delvist_reddede/` uden at stoppe ved dårlige sektorer.
-- **Multi-Drive Merge (`merge`)**: Fletter flere `.iso/.bin` + `.map` dumps fra forskellige drev til én master-ISO.
-- **Interaktiv HTML-rapport (`report --html` / automatisk ved `dump`)**: Selvstændig dark-retro rapport med cirkulært CD/DVD-spiralkort, hover-tooltip (LBA + filnavn) og filtrerbar filtabel.
+## Graphical User Interface (GUI)
 
-## Krav & Byg
+Run `discreaper.exe` with no arguments (or `discreaper.exe gui`). Includes 4 themes: **`DARK`** (default), **`CRT GREEN`**, **`AMBER`**, and **`WIN98`**:
+- **Admin elevation badge** with 1-click **Restart as Admin**
+- **Saved settings** (`%APPDATA%\DiscReaper\config.ini`), **disk space guard**, **duplicate fingerprint warning**, **non-blocking async probe**, **inline file list preview**, and **completion chime**
+- **6 Tabs**:
+  1. `PROBE & DUMP` — Drive inspection, Media ID, media/crypto verdict, and dump configuration
+  2. `LIVE MONITOR` — Circular optical disc platter map (or 2D matrix), Control Deck, SCSI Sense Console, and Next-Step Advisor
+  3. `FILES & RESCUE` — Load `.iso/.bin`, mount in Explorer, select damaged files, surgical rescue, extraction, and HTML report
+  4. `CARVE & MERGE` — Background Forensic File Carver and Multi-Drive Merge
+  5. `STACK / BATCH` — Batch processing with auto-skip of music discs, auto-resume by fingerprint, and auto-eject
+  6. `DVD → MP4` — DVD-Video/VOB/VCD converter + Existing Folder/File Date Stamper
 
-- Windows (x64 eller x86) — **kør som Administrator** for rå SCSI/SPTI-adgang.
+## Requirements & Build
+
+- Windows (x64 or x86) — **Run as Administrator** for raw SCSI/SPTI access.
+- Optional: `ffmpeg` on PATH for `to-mp4` and video date stamping (`winget install Gyan.FFmpeg`).
 
 ```powershell
 cargo build --release
 ```
 
-## CLI-eksempler
+## CLI Examples
 
 ```powershell
-# Start Retro GUI
+# Launch GUI (Dark Mode default)
 .\target\release\discreaper.exe
 
-# Diagnose: Media ID + billeder/video/musik + fingerprint
-.\target\release\discreaper.exe probe E:
+# List optical drives
+.\target\release\discreaper.exe list
 
-# Hurtig dump + yderkant først + mount ISO bagefter
-.\target\release\discreaper.exe dump E: -o ferie.iso --fast --outer-first --mount-after
+# Inspect disc (Media ID, media/crypto counts, extensions, fingerprint, file list)
+.\target\release\discreaper.exe probe E: --list-files --check-dir D:\Archive
 
-# Filvælger + kirurgisk Hammer på kun valgte billeder/videoer
-.\target\release\discreaper.exe rescue E: ferie.iso --retries 15 --stop-after-stale 3
+# Fast dump starting from outer edge, then mount ISO
+.\target\release\discreaper.exe dump E: -o vacation.iso --fast --outer-first --mount-after
 
-# Udpak alle billeder/videoer (også delvise) uden om Windows Stifinder
-.\target\release\discreaper.exe extract ferie.iso -o D:\Billeder
+# Interactive file picker + surgical Hammer on selected damaged files
+.\target\release\discreaper.exe rescue E: vacation.iso --retries 15 --stop-after-stale 3
 
-# Carve foto/video hvis filsystemet er helt dødt
-.\target\release\discreaper.exe carve ferie.iso -o D:\Carved
+# Raw 2352 B CD dump with C2 pointers + .cue sheet
+.\target\release\discreaper.exe dump E: -o disc.bin --mode raw-c2
 
-# Flet dumps fra 2 forskellige drev
-.\target\release\discreaper.exe merge drev1.iso drev2.iso -o master.iso
+# Fault-tolerant extraction with automatic historical dates & JPEG EXIF
+.\target\release\discreaper.exe extract vacation.iso -o D:\Photos
 
-# Konvertér DVD-Video (ISO eller VIDEO_TS-mappe) til Cloud-klar MP4 / Smooth 50fps / tabsfri MKV
-.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset cloud-mp4 --date 2009-08-10
-.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset smooth50
-.\target\release\discreaper.exe to-mp4 ferie_dvd.iso -o D:\Film --preset lossless-mkv
+# Carve photos/videos from a disc with a destroyed filesystem
+.\target\release\discreaper.exe carve vacation.iso -o D:\Carved
 
-# Datomærk eksisterende videoer/billeder (Google Fotos / iCloud creation_time + EXIF + fildato)
+# Merge dumps from two different optical drives
+.\target\release\discreaper.exe merge drive1.iso drive2.iso -o master.iso
+
+# Convert DVD-Video (.iso or VIDEO_TS folder) to Cloud-ready MP4 / 50fps / lossless MKV
+.\target\release\discreaper.exe to-mp4 family_dvd.iso -o D:\Movies --preset cloud-mp4 --date 2009-08-10
+.\target\release\discreaper.exe to-mp4 family_dvd.iso -o D:\Movies --preset smooth50
+.\target\release\discreaper.exe to-mp4 family_dvd.iso -o D:\Movies --preset lossless-mkv
+
+# Stamp existing videos & photos for Google Photos / iCloud
 .\target\release\discreaper.exe set-date D:\Restore --date 2009-08-10
 
-# HTML-rapport med cirkulært CD/DVD-kort
+# Generate interactive HTML report + SHA-256
 .\target\release\discreaper.exe report master.iso --html --sha256
 
-# Stak-mode til en hel bunke skiver
-.\target\release\discreaper.exe batch E: --out-dir D:\Redning --fast
+# Batch mode for a stack of discs (auto-skip music, auto-resume, auto-eject)
+.\target\release\discreaper.exe batch E: --out-dir D:\Archive --fast
 ```
 
-## Test
+## Testing
 
 ```powershell
 cargo test
 ```
+
+## License
+
+MIT

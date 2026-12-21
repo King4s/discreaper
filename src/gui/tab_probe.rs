@@ -16,9 +16,9 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
     retro_frame(p).show(ui, |ui| {
         ui.horizontal(|ui| {
             let btn_label = if app.probe_busy {
-                "⏳ PROBER SKIVE..."
+                "PROBING DISC..."
             } else {
-                "🔍 PROBE SKIVE"
+                "PROBE DISC"
             };
             if ui
                 .add_enabled(
@@ -47,13 +47,13 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
                         ui.colored_label(
                             p.warn,
                             format!(
-                                "⚠ ALLEREDE DUMPET: {} ({:.2}% reddet, {} dårlige)",
+                                "WARNING - ALREADY DUMPED: {} ({:.2}% recovered, {} bad)",
                                 existing_img.display(),
                                 pct,
                                 bad
                             ),
                         );
-                        if ui.button("Genoptag eksisterende").clicked() {
+                        if ui.button("Resume existing").clicked() {
                             app.output_path = existing_img.to_string_lossy().to_string();
                             trigger_dump = true;
                         }
@@ -64,18 +64,18 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
         if let Some(ref pr) = app.probe {
             ui.separator();
             ui.columns(2, |cols| {
-                cols[0].label(format!("Drev:        {}", pr.info.inquiry.display_name()));
-                cols[0].label(format!("Profil:      {}", pr.info.profile));
+                cols[0].label(format!("Drive:       {}", pr.info.inquiry.display_name()));
+                cols[0].label(format!("Profile:     {}", pr.info.profile));
                 cols[0].label(format!(
-                    "C2-fejl:     {}",
+                    "C2 errors:   {}",
                     if pr.info.capabilities.c2_pointers_supported {
-                        "JA ✓"
+                        "YES"
                     } else {
-                        "Nej"
+                        "No"
                     }
                 ));
                 cols[0].label(format!(
-                    "Sektorer:    {} ({})",
+                    "Sectors:     {} ({})",
                     pr.info.total_sectors, pr.info.capacity_source
                 ));
                 cols[0].label(format!("Fingerprint: {}", pr.fingerprint));
@@ -88,7 +88,7 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
                     cols[0].colored_label(
                         rc,
                         format!(
-                            "Media ID:    {} — {} ({})",
+                            "Media ID:    {} - {} ({})",
                             m.code,
                             m.manufacturer,
                             m.risk.label()
@@ -96,10 +96,10 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
                     );
                 }
 
-                cols[1].label(format!("Filsystem:   {}", pr.scan.filesystem));
-                cols[1].label(format!("Disknavn:    {}", pr.scan.volume_label));
+                cols[1].label(format!("Filesystem:  {}", pr.scan.filesystem));
+                cols[1].label(format!("VolumeLabel: {}", pr.scan.volume_label));
                 cols[1].label(format!(
-                    "Indhold:     {} foto | {} video | {} kryp | {} ark | {} mus | {} andet",
+                    "Contents:    {} photo | {} video | {} enc | {} arc | {} aud | {} other",
                     pr.scan.photo_count,
                     pr.scan.video_count,
                     pr.scan.encrypted_count,
@@ -115,7 +115,7 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
                         .take(6)
                         .map(|(e, c)| format!("{e}({c})"))
                         .collect();
-                    cols[1].label(format!("Filtyper:    {}", exts.join(" ")));
+                    cols[1].label(format!("Top types:   {}", exts.join(" ")));
                 }
                 let vc = match pr.scan.verdict {
                     ContentVerdict::DumpMedia => p.good,
@@ -125,7 +125,7 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
                 };
                 cols[1].colored_label(
                     vc,
-                    egui::RichText::new(format!("DOM: {}", pr.scan.verdict.label())).strong(),
+                    egui::RichText::new(format!("VERDICT: {}", pr.scan.verdict.label())).strong(),
                 );
                 for hit in pr.scan.crypto_hits.iter().take(2) {
                     cols[1].colored_label(p.warn, format!("! {hit}"));
@@ -138,15 +138,15 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let lbl = if app.show_probe_files {
-                        format!("▼ Skjul filer på skiven ({})", pr.scan.files.len())
+                        format!("▼ Hide files on disc ({})", pr.scan.files.len())
                     } else {
-                        format!("▶ Vis filer på skiven ({})", pr.scan.files.len())
+                        format!("▶ Show files on disc ({})", pr.scan.files.len())
                     };
                     if ui.button(lbl).clicked() {
                         app.show_probe_files = !app.show_probe_files;
                     }
                     if app.show_probe_files {
-                        ui.label("Søg:");
+                        ui.label("Search:");
                         ui.add(
                             egui::TextEdit::singleline(&mut app.probe_file_search)
                                 .desired_width(180.0),
@@ -179,9 +179,9 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
 
     ui.add_space(8.0);
     retro_frame(p).show(ui, |ui| {
-        ui.heading("DUMP KONFIGURATION");
+        ui.heading("DUMP CONFIGURATION");
         ui.horizontal(|ui| {
-            ui.label("Std. mappe:");
+            ui.label("Default dir:");
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut app.cfg.default_out_dir).desired_width(360.0),
@@ -190,7 +190,7 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
             {
                 config_dirty = true;
             }
-            if ui.button("Vælg mappe...").clicked() {
+            if ui.button("Browse...").clicked() {
                 if let Some(d) = rfd::FileDialog::new().pick_folder() {
                     app.cfg.default_out_dir = d.to_string_lossy().to_string();
                     config_dirty = true;
@@ -199,9 +199,9 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Output fil:");
+            ui.label("Output file:");
             ui.add(egui::TextEdit::singleline(&mut app.output_path).desired_width(360.0));
-            if ui.button("Gem som...").clicked() {
+            if ui.button("Save as...").clicked() {
                 if let Some(f) = rfd::FileDialog::new()
                     .add_filter("ISO / BIN", &["iso", "bin"])
                     .save_file()
@@ -227,47 +227,47 @@ pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Pale
             let low = est_b > 0 && free_b < est_b.saturating_add(200 * 1024 * 1024);
             let msg = if low {
                 format!(
-                    "⚠ LAV DISKPLADS: {:.2} GiB ledig (skive ≈ {:.2} GiB)",
+                    "WARNING - LOW DISK SPACE: {:.2} GiB free (disc ~ {:.2} GiB)",
                     free_gb,
                     est_b as f64 / (1024.0 * 1024.0 * 1024.0)
                 )
             } else {
-                format!("Ledig diskplads: {:.1} GiB ✓", free_gb)
+                format!("Free disk space: {:.1} GiB", free_gb)
             };
             ui.colored_label(if low { p.err } else { p.good }, msg);
         }
 
         ui.horizontal(|ui| {
-            ui.label("Tilstand:");
+            ui.label("Mode:");
             ui.radio_value(&mut app.mode_idx, 0, "Auto");
             ui.radio_value(&mut app.mode_idx, 1, "Data 2048B");
             ui.radio_value(&mut app.mode_idx, 2, "Raw 2352B");
             ui.radio_value(&mut app.mode_idx, 3, "Raw 2352B+C2");
         });
         ui.horizontal(|ui| {
-            config_dirty |= ui.checkbox(&mut app.cfg.fast_only, "Hurtig dump (skip fejl)").changed();
-            config_dirty |= ui.checkbox(&mut app.cfg.outer_first, "Yderkant først").changed();
-            config_dirty |= ui.checkbox(&mut app.cfg.speed_sweep, "Per-sektor fart-sweep").changed();
+            config_dirty |= ui.checkbox(&mut app.cfg.fast_only, "Fast dump (skip errors)").changed();
+            config_dirty |= ui.checkbox(&mut app.cfg.outer_first, "Outer edge first").changed();
+            config_dirty |= ui.checkbox(&mut app.cfg.speed_sweep, "Per-sector speed sweep").changed();
             config_dirty |= ui.checkbox(&mut app.cfg.salvage_raw, "Raw salvage").changed();
-            config_dirty |= ui.checkbox(&mut app.cfg.infinite, "∞ Hammer").changed();
+            config_dirty |= ui.checkbox(&mut app.cfg.infinite, "Infinite Hammer").changed();
         });
         ui.horizontal(|ui| {
-            config_dirty |= ui.checkbox(&mut app.cfg.auto_report, "Auto TXT+HTML rapport").changed();
+            config_dirty |= ui.checkbox(&mut app.cfg.auto_report, "Auto TXT+HTML report").changed();
             config_dirty |= ui.checkbox(&mut app.cfg.auto_hash, "SHA-256 hash").changed();
-            config_dirty |= ui.checkbox(&mut app.cfg.beep_enabled, "Lydsignal når færdig").changed();
+            config_dirty |= ui.checkbox(&mut app.cfg.beep_enabled, "Chime when done").changed();
         });
         ui.horizontal(|ui| {
-            ui.label("Hammer-runder:");
+            ui.label("Hammer passes:");
             config_dirty |= ui.add(egui::DragValue::new(&mut app.cfg.retries).range(1..=200)).changed();
             ui.label("  Smart stop:");
             config_dirty |= ui.add(egui::DragValue::new(&mut app.cfg.stop_after_stale).range(0..=50)).changed();
-            ui.label("  Kølepause (sek):");
+            ui.label("  Cooldown (sec):");
             config_dirty |= ui.add(egui::DragValue::new(&mut app.cfg.cooldown_secs).range(0..=120)).changed();
         });
         ui.add_space(6.0);
         if ui
             .button(
-                egui::RichText::new("▶ START DIREKTE DUMP")
+                egui::RichText::new("▶ START DIRECT DUMP")
                     .color(p.accent)
                     .strong()
                     .size(15.0),

@@ -47,10 +47,9 @@ pub fn default_html_path(output: &Path) -> PathBuf {
 pub fn format_open_error(err: ScsiError) -> anyhow::Error {
     match err {
         ScsiError::AccessDenied { path } => anyhow!(
-            "Adgang nægtet til {path}.\n\
-             Windows kræver Administrator-rettigheder for rå SCSI/SPTI-adgang.\n\
-             Åbn PowerShell eller Terminal som Administrator og kør kommandoen igen.\n\
-             (Access denied — please run this terminal as Administrator for raw SPTI access.)"
+            "Access denied to {path}.\n\
+             Windows requires Administrator privileges for raw SCSI/SPTI access.\n\
+             Open PowerShell or Terminal as Administrator and run the command again."
         ),
         other => anyhow!(other),
     }
@@ -66,12 +65,12 @@ pub fn run_engine_ui(
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let snap_worker = snapshot.clone();
     let mut engine = RescueEngine::new(mmc, cfg, sector_map, snap_worker, cmd_rx)
-        .context("Kunne ikke initialisere redningsmotoren")?;
+        .context("Could not initialize rescue engine")?;
     let worker = thread::spawn(move || engine.run());
     if no_tui {
         cli_output::run_plain_progress(snapshot);
     } else {
-        tui::run_tui(snapshot, cmd_tx).context("TUI-fejl")?;
+        tui::run_tui(snapshot, cmd_tx).context("TUI error")?;
     }
     let _ = worker.join();
     Ok(())
@@ -105,7 +104,7 @@ pub fn cmd_probe(
                 if let Ok(m) = SectorMap::load(mp, ss) {
                     let st = m.stats();
                     println!(
-                        "\n⚠ ALLEREDE DUMPET i {}: {} ({:.2}% reddet, {} dårlige)",
+                        "\nWARNING: ALREADY DUMPED in {}: {} ({:.2}% recovered, {} bad)",
                         dir.display(),
                         img.display(),
                         st.recovered_pct(),
@@ -174,7 +173,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
         )
     {
         cli_output::print_content_scan(&scan, &fingerprint);
-        println!("Springer dump over pga. --only-photo-video.");
+        println!("Skipping dump due to --only-photo-video.");
         if a.eject_on_skip {
             let _ = mmc.start_stop_unit(true);
         }
@@ -188,7 +187,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
         let est_b = info.total_sectors * sector_size;
         if free_b < est_b.saturating_add(200 * 1024 * 1024) {
             eprintln!(
-                "⚠ ADVARSEL: Lav diskplads ({:.2} GiB ledig, skive ≈ {:.2} GiB)!",
+                "WARNING: Low disk space ({:.2} GiB free, disc ~ {:.2} GiB)!",
                 free_b as f64 / (1024.0 * 1024.0 * 1024.0),
                 est_b as f64 / (1024.0 * 1024.0 * 1024.0)
             );
@@ -196,9 +195,9 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     }
     let sector_map = if map_path.exists() {
         let loaded = SectorMap::load(&map_path, sector_size)
-            .with_context(|| format!("Kunne ikke indlæse mapfile {}", map_path.display()))?;
+            .with_context(|| format!("Could not load mapfile {}", map_path.display()))?;
         println!(
-            "Genoptager fra {} ({:.2}% allerede reddet, {} dårlige)",
+            "Resuming from {} ({:.2}% already recovered, {} bad)",
             map_path.display(),
             loaded.stats().recovered_pct(),
             loaded.stats().bad
@@ -216,7 +215,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
             .and_then(|n| n.to_str())
             .unwrap_or("disc.bin");
         if let Err(e) = fs::write(&cue_path, generate_cue_sheet(bin_name, &info)) {
-            eprintln!("Advarsel: kunne ikke skrive .cue ({}): {e}", cue_path.display());
+            eprintln!("Warning: could not write .cue ({}): {e}", cue_path.display());
         }
     }
 
@@ -261,7 +260,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
             let sha = if a.no_hash {
                 None
             } else {
-                println!("Beregner SHA-256...");
+                println!("Computing SHA-256...");
                 compute_sha256(&a.output).ok()
             };
             let summary = format!("{} ({})", info.inquiry.display_name(), info.profile);
@@ -286,7 +285,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
                 dmg.as_ref(),
                 sha.as_deref(),
             );
-            println!("Rapporter gemt: {} + {}", rp.display(), hp.display());
+            println!("Reports saved: {} + {}", rp.display(), hp.display());
             let adv = crate::advisor::build_advice(
                 final_map.stats(),
                 dmg.as_ref(),
@@ -302,11 +301,11 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     if a.mount_after && resolved_mode == ReadMode::Data2048 {
         match mount_iso(&a.output) {
             Ok(Some(d)) => {
-                println!("ISO mountet som {d} — åbner Stifinder.");
+                println!("ISO mounted as {d} - opening Explorer.");
                 open_in_explorer(&format!("{d}\\"));
             }
-            Ok(None) => println!("ISO mountet (intet drevbogstav returneret)."),
-            Err(e) => eprintln!("Kunne ikke mounte ISO: {e}"),
+            Ok(None) => println!("ISO mounted (no drive letter returned)."),
+            Err(e) => eprintln!("Could not mount ISO: {e}"),
         }
     }
     if a.eject_when_done {
@@ -328,11 +327,11 @@ pub fn cmd_report(
 ) -> Result<()> {
     let map_path = map.unwrap_or_else(|| default_map_path(&image));
     let smap = SectorMap::load(&map_path, sector_size)
-        .with_context(|| format!("Kunne ikke læse mapfile {}", map_path.display()))?;
+        .with_context(|| format!("Could not read mapfile {}", map_path.display()))?;
     let dmg = analyze_damage(&image, &smap, session_lba, sector_size)?;
     print_damage_summary(&dmg);
     let hash = if sha256 {
-        println!("Beregner SHA-256...");
+        println!("Computing SHA-256...");
         Some(compute_sha256(&image)?)
     } else {
         None
@@ -347,7 +346,7 @@ pub fn cmd_report(
         Some(&dmg),
         hash.as_deref(),
     )?;
-    println!("Rapport gemt: {}", rp.display());
+    println!("Report saved: {}", rp.display());
     if html {
         let hp = default_html_path(&image);
         write_html_report(
@@ -360,7 +359,7 @@ pub fn cmd_report(
             Some(&dmg),
             hash.as_deref(),
         )?;
-        println!("HTML-rapport gemt: {}", hp.display());
+        println!("HTML report saved: {}", hp.display());
     }
     Ok(())
 }
@@ -390,15 +389,15 @@ pub fn cmd_rescue(
         2048u64
     };
     let smap = SectorMap::load(&map_path, sector_size)
-        .with_context(|| format!("Kunne ikke læse mapfile {}", map_path.display()))?;
+        .with_context(|| format!("Could not read mapfile {}", map_path.display()))?;
     let dmg = analyze_damage(&image, &smap, 0, sector_size)?;
     let action = run_file_picker(&image, &dmg)?;
     let PickerAction::Rescue(target_ranges, names) = action else {
-        println!("Annulleret — ingen sektorer rørt.");
+        println!("Cancelled - no sectors touched.");
         return Ok(());
     };
 
-    println!("Kirurgisk redning af {} valgte filer...", names.len());
+    println!("Surgical rescue of {} selected files...", names.len());
     let _ = unmount_iso(&image);
 
     let dev = normalize_drive_path(&drive)?;
@@ -488,7 +487,7 @@ pub fn cmd_rescue(
     }
     if mount_after && sector_size == 2048 {
         if let Ok(Some(d)) = mount_iso(&image) {
-            println!("ISO gen-mountet som {d}.");
+            println!("ISO re-mounted as {d}.");
             open_in_explorer(&format!("{d}\\"));
         }
     }
@@ -498,7 +497,7 @@ pub fn cmd_rescue(
 pub fn cmd_carve(image: PathBuf, out_dir: PathBuf, map: Option<PathBuf>, sector_size: u64) -> Result<()> {
     let mp = map.unwrap_or_else(|| default_map_path(&image));
     let smap = SectorMap::load(&mp, sector_size).ok();
-    println!("Carver foto/video fra {} → {}", image.display(), out_dir.display());
+    println!("Carving photos/videos from {} -> {}", image.display(), out_dir.display());
     let sum = carve_image(
         &image,
         smap.as_ref(),
@@ -509,12 +508,12 @@ pub fn cmd_carve(image: PathBuf, out_dir: PathBuf, map: Option<PathBuf>, sector_
         },
         |cur, tot| {
             if tot > 0 && cur % 4096 == 0 {
-                println!("  Scanner {cur}/{tot} ({:.1}%)", (cur as f64 / tot as f64) * 100.0);
+                println!("  Scanning {cur}/{tot} ({:.1}%)", (cur as f64 / tot as f64) * 100.0);
             }
         },
     )?;
     println!(
-        "Færdig! Fundet {} filer ({} intakte, {} delvise) i {}",
+        "Done! Found {} files ({} intact, {} partial) in {}",
         sum.files.len(),
         sum.intact_count,
         sum.partial_count,
@@ -543,7 +542,7 @@ pub fn cmd_extract(
 ) -> Result<()> {
     let mp = map.unwrap_or_else(|| default_map_path(&image));
     let smap = SectorMap::load(&mp, sector_size)
-        .with_context(|| format!("Kunne ikke læse mapfile {}", mp.display()))?;
+        .with_context(|| format!("Could not read mapfile {}", mp.display()))?;
     let dmg = analyze_damage(&image, &smap, session_lba, sector_size)?;
     let sum = extract_files(
         &image,
@@ -556,7 +555,7 @@ pub fn cmd_extract(
         },
     )?;
     println!(
-        "Udpakket {} intakte, {} delvist reddede ({} sprunget over, {:.1} MiB) → {}",
+        "Extracted {} intact, {} partial ({} skipped, {:.1} MiB) -> {}",
         sum.intact_count,
         sum.partial_count,
         sum.skipped_count,
@@ -577,7 +576,7 @@ pub fn cmd_merge(images: Vec<PathBuf>, output: PathBuf, sector_size: u64) -> Res
     let out_map = default_map_path(&output);
     let sum = merge_images(&inputs, &output, &out_map, sector_size)?;
     println!(
-        "Merge færdig! {} → {} god (+{} ekstra sektorer, {} mangler tilbage)",
+        "Merge complete! {} -> {} good (+{} extra sectors, {} remaining)",
         sum.before_first_good, sum.merged_good, sum.gained_sectors, sum.remaining_bad
     );
     Ok(())
@@ -594,27 +593,27 @@ pub fn cmd_to_mp4(
     use crate::dvd_convert::{check_ffmpeg, convert_title_set, discover_titles};
     use crate::timestamp::FileTimestamp;
     let ver = check_ffmpeg()?;
-    println!("Bruger {ver}");
+    println!("Using {ver}");
     let override_ts = match date_override {
         Some(raw) => Some(FileTimestamp::parse_user_date(&raw)?),
         None => None,
     };
     let (label, titles) = discover_titles(&input, include_menus)?;
     if titles.is_empty() {
-        println!("Ingen DVD-Video/VOB/VCD-titler fundet i {}.", input.display());
+        println!("No DVD-Video/VOB/VCD titles found in {}.", input.display());
         return Ok(());
     }
     std::fs::create_dir_all(&output_dir)?;
     let iso_opt = (!input.is_dir()).then_some(input.as_path());
-    println!("Fundet {} titler på '{label}' — format: {}", titles.len(), preset.label());
+    println!("Found {} titles on '{label}' - preset: {}", titles.len(), preset.label());
 
     for (i, t) in titles.iter().enumerate() {
         let out_file = output_dir.join(format!("{label}_{}.{}", t.id, preset.ext()));
         let mb = t.total_bytes as f64 / (1024.0 * 1024.0);
         let eff = override_ts.or(t.timestamp);
-        let dt_lbl = eff.map(|d| d.to_date_str()).unwrap_or_else(|| "ingen dato".into());
+        let dt_lbl = eff.map(|d| d.to_date_str()).unwrap_or_else(|| "no date".into());
         println!(
-            "\n[{}/{}] {} ({mb:.1} MiB, {} dele, dato: {dt_lbl}) → {}",
+            "\n[{}/{}] {} ({mb:.1} MiB, {} parts, date: {dt_lbl}) -> {}",
             i + 1,
             titles.len(),
             t.display_name,
@@ -630,24 +629,24 @@ pub fn cmd_to_mp4(
             }
         })?;
         let out_mb = std::fs::metadata(&out_file).map(|m| m.len()).unwrap_or(0) as f64 / (1024.0 * 1024.0);
-        println!("  ✓ Gemt ({out_mb:.1} MiB): {}", out_file.display());
+        println!("  Saved ({out_mb:.1} MiB): {}", out_file.display());
     }
     crate::sys_win::play_retro_beep(true);
-    println!("\nFærdig! Alle Cloud-klare videoer ligger i {}", output_dir.display());
+    println!("\nDone! All cloud-ready videos are saved in {}", output_dir.display());
     Ok(())
 }
 
 pub fn cmd_set_date(path: PathBuf, date: String, overwrite_exif: bool) -> Result<()> {
     let ts = crate::timestamp::FileTimestamp::parse_user_date(&date)?;
     println!(
-        "Datomærker {} til {} (UTC: {})...",
+        "Stamping {} with {} (UTC: {})...",
         path.display(),
         ts.to_date_str(),
         ts.to_iso8601_utc()
     );
     let sum = crate::timestamp::stamp_path_dates(&path, ts, overwrite_exif)?;
     println!(
-        "✓ Færdig! {} videoer mærket (creation_time), {} JPG fik EXIF, {} filer opdateret.",
+        "Done! {} videos stamped (creation_time), {} JPEGs updated with EXIF, {} files touched.",
         sum.videos_stamped, sum.jpegs_exif_added, sum.files_touched
     );
     for err in &sum.errors {

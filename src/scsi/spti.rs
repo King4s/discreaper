@@ -297,7 +297,7 @@ impl ScsiTransport for SptiTransport {
             let code = unsafe { GetLastError() };
             return Err(ScsiError::Transport {
                 code,
-                message: format!("DeviceIoControl(SPTI) fejl på {}", self.device_path),
+                message: format!("DeviceIoControl(SPTI) failed on {}", self.device_path),
                 needs_reopen: is_reopen_error(code),
             });
         }

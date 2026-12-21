@@ -45,13 +45,13 @@ impl ScsiOutcome {
 /// Transport-level failures (Windows Win32 / USB bridge / access errors).
 #[derive(Debug, Error)]
 pub enum ScsiError {
-    #[error("Adgang nægtet til drev {path}. Kør DiscReaper som Administrator!")]
+    #[error("Access denied to drive {path}. Run DiscReaper as Administrator!")]
     AccessDenied { path: String },
 
-    #[error("Drev {path} blev ikke fundet (Win32 error {code})")]
+    #[error("Drive {path} not found (Win32 error {code})")]
     DriveNotFound { path: String, code: u32 },
 
-    #[error("Transport/IO-fejl (Win32 error {code}): {message}")]
+    #[error("Transport/IO error (Win32 error {code}): {message}")]
     Transport {
         code: u32,
         message: String,
@@ -61,10 +61,10 @@ pub enum ScsiError {
     #[error("SCSI CHECK CONDITION: {0}")]
     CheckCondition(SenseData),
 
-    #[error("SCSI fejlstatus 0x{status:02X}{detail}")]
+    #[error("SCSI error status 0x{status:02X}{detail}")]
     BadStatus { status: u8, detail: String },
 
-    #[error("Ugyldigt parameter: {0}")]
+    #[error("Invalid parameter: {0}")]
     InvalidArgument(String),
 }
 
@@ -123,7 +123,7 @@ pub trait ScsiTransport: Send {
 pub fn normalize_drive_path(input: &str) -> Result<String, ScsiError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Err(ScsiError::InvalidArgument("Tomt drev-navn".into()));
+        return Err(ScsiError::InvalidArgument("Empty drive name".into()));
     }
     let upper = trimmed.to_ascii_uppercase();
     if let Some(rest) = upper.strip_prefix(r"\\.\") {
@@ -135,7 +135,7 @@ pub fn normalize_drive_path(input: &str) -> Result<String, ScsiError> {
             return Ok(format!(r"\\.\{}", rest.trim_end_matches('\\')));
         }
         return Err(ScsiError::InvalidArgument(format!(
-            "Ugyldig enhedssti: {input}"
+            "Invalid device path: {input}"
         )));
     }
     let clean = upper.trim_end_matches('\\').trim_end_matches(':');
@@ -143,7 +143,7 @@ pub fn normalize_drive_path(input: &str) -> Result<String, ScsiError> {
         Ok(format!(r"\\.\{clean}:"))
     } else {
         Err(ScsiError::InvalidArgument(format!(
-            "Ugyldigt drevbogstav: {input} (brug fx E: eller \\\\.\\E:)"
+            "Invalid drive letter: {input} (use e.g. E: or \\\\.\\E:)"
         )))
     }
 }

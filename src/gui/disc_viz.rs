@@ -22,7 +22,7 @@ pub fn draw_disc_visualizer(
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "INGEN AKTIV DUMP\nStart i [PROBE & DUMP]",
+            "NO ACTIVE DUMP\nStart in [PROBE & DUMP]",
             egui::FontId::monospace(13.0),
             p.muted,
         );

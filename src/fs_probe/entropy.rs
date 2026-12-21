@@ -19,16 +19,16 @@ pub enum CryptoHint {
 impl CryptoHint {
     pub fn label(self) -> String {
         match self {
-            Self::EncryptedZip => "Krypteret ZIP-arkiv (adgangskode)".into(),
-            Self::EncryptedRar => "RAR-arkiv (evt. krypteret)".into(),
-            Self::SevenZip => "7z-arkiv (evt. krypteret)".into(),
-            Self::OpenPgp => "OpenPGP / GPG krypteret fil".into(),
-            Self::AxCrypt => "AxCrypt krypteret fil".into(),
-            Self::KeePass => "KeePass krypteret boks".into(),
-            Self::Luks => "LUKS krypteret disk/container".into(),
-            Self::BitLocker => "BitLocker krypteret volume".into(),
-            Self::OpenSslSalted => "OpenSSL krypteret fil (Salted__)".into(),
-            Self::HighEntropy(h) => format!("Meget høj entropi ({h:.2}/8.00 — mulig kryptering)"),
+            Self::EncryptedZip => "Encrypted ZIP archive (password protected)".into(),
+            Self::EncryptedRar => "RAR archive (possibly encrypted)".into(),
+            Self::SevenZip => "7z archive (possibly encrypted)".into(),
+            Self::OpenPgp => "OpenPGP / GPG encrypted file".into(),
+            Self::AxCrypt => "AxCrypt encrypted file".into(),
+            Self::KeePass => "KeePass encrypted vault".into(),
+            Self::Luks => "LUKS encrypted disc/container".into(),
+            Self::BitLocker => "BitLocker encrypted volume".into(),
+            Self::OpenSslSalted => "OpenSSL encrypted file (Salted__)".into(),
+            Self::HighEntropy(h) => format!("Very high entropy ({h:.2}/8.00 - possible encryption)"),
         }
     }
 

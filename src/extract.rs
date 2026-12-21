@@ -51,7 +51,7 @@ fn safe_relative_path(raw: &str) -> PathBuf {
 }
 
 /// Fault-tolerant extractor that copies files directly out of an ISO/BIN image,
-/// sorting them into `intakte/` and `delvist_reddede/` without ever aborting on bad sectors.
+/// sorting them into `intact/` and `partial/` without ever aborting on bad sectors.
 pub fn extract_files(
     image_path: &Path,
     report: &DamageReport,
@@ -59,9 +59,9 @@ pub fn extract_files(
     opts: &ExtractOptions,
 ) -> Result<ExtractSummary> {
     let mut reader = ImageSectorReader::open(image_path, opts.sector_size)
-        .with_context(|| format!("Kunne ikke åbne image {}", image_path.display()))?;
-    let intact_root = out_dir.join("intakte");
-    let partial_root = out_dir.join("delvist_reddede");
+        .with_context(|| format!("Could not open image {}", image_path.display()))?;
+    let intact_root = out_dir.join("intact");
+    let partial_root = out_dir.join("partial");
     let mut sec = [0u8; SECTOR_2048];
     let mut summary = ExtractSummary::default();
 
@@ -209,11 +209,11 @@ mod tests {
         assert_eq!(sum.partial_count, 1);
         assert_eq!(sum.skipped_count, 1);
         assert_eq!(
-            fs::metadata(out.join("intakte/DCIM/OK.JPG")).unwrap().len(),
+            fs::metadata(out.join("intact/DCIM/OK.JPG")).unwrap().len(),
             3000
         );
         assert_eq!(
-            fs::metadata(out.join("delvist_reddede/DCIM/PARTIAL.JPG"))
+            fs::metadata(out.join("partial/DCIM/PARTIAL.JPG"))
                 .unwrap()
                 .len(),
             2500

@@ -30,7 +30,7 @@ impl DiscFamily {
             Self::Cd => "CD",
             Self::Dvd => "DVD",
             Self::Bd => "Blu-ray",
-            Self::Unknown => "Ukendt",
+            Self::Unknown => "Unknown",
         }
     }
 }
@@ -62,8 +62,8 @@ impl DiscProfile {
             0x0041 => "BD-R (SRM)",
             0x0042 => "BD-R (RRM)",
             0x0043 => "BD-RE",
-            0x0000 => "Ingen/ukendt profil",
-            _ => "Optisk medie",
+            0x0000 => "None / unknown profile",
+            _ => "Optical media",
         }
     }
 
@@ -251,7 +251,7 @@ pub fn probe_disc<T: ScsiTransport>(
 ) -> Result<DiscInfo, ScsiError> {
     let mut warnings = Vec::new();
     let inquiry = drive.inquiry().unwrap_or_else(|e| {
-        warnings.push(format!("INQUIRY fejlede: {e}"));
+        warnings.push(format!("INQUIRY failed: {e}"));
         InquiryData::default()
     });
 
@@ -259,17 +259,17 @@ pub fn probe_disc<T: ScsiTransport>(
         if e.sense_class() == Some(SenseClass::NoMedium) {
             return Err(e);
         }
-        warnings.push(format!("Drev ikke helt klar: {e}"));
+        warnings.push(format!("Drive not fully ready: {e}"));
     }
 
     let profile_code = drive.get_configuration_profile().unwrap_or_else(|e| {
-        warnings.push(format!("GET CONFIGURATION fejlede: {e}"));
+        warnings.push(format!("GET CONFIGURATION failed: {e}"));
         0
     });
     let profile = DiscProfile { code: profile_code };
 
     let capabilities = drive.read_capabilities_page().unwrap_or_else(|e| {
-        warnings.push(format!("MODE SENSE (0x2A) fejlede: {e}"));
+        warnings.push(format!("MODE SENSE (0x2A) failed: {e}"));
         CapabilitiesPage::default()
     });
 
@@ -280,7 +280,7 @@ pub fn probe_disc<T: ScsiTransport>(
 
     if let Some(forced) = override_sectors {
         total_sectors = Some(forced);
-        capacity_source = "Brugerdefineret (--sectors)".into();
+        capacity_source = "User override (--sectors)".into();
     }
 
     if total_sectors.is_none() {
@@ -292,8 +292,8 @@ pub fn probe_disc<T: ScsiTransport>(
                 }
                 capacity_source = "READ CAPACITY (0x25)".into();
             }
-            Ok(_) => warnings.push("READ CAPACITY returnerede tom/ugyldig størrelse".into()),
-            Err(e) => warnings.push(format!("READ CAPACITY fejlede: {e}")),
+            Ok(_) => warnings.push("READ CAPACITY returned empty/invalid size".into()),
+            Err(e) => warnings.push(format!("READ CAPACITY failed: {e}")),
         }
     }
 
@@ -318,7 +318,7 @@ pub fn probe_disc<T: ScsiTransport>(
         }
         Err(e) => {
             if profile.family() == DiscFamily::Cd || profile.family() == DiscFamily::Unknown {
-                warnings.push(format!("READ TOC fejlede: {e}"));
+                warnings.push(format!("READ TOC failed: {e}"));
             }
         }
     }
@@ -345,7 +345,7 @@ pub fn probe_disc<T: ScsiTransport>(
             if let Some(sectors) = phys.estimated_sectors() {
                 total_sectors = Some(sectors);
                 capacity_source = if phys.is_dual_layer {
-                    "DVD Physical Format DL (estimeret)".into()
+                    "DVD Physical Format DL (estimated)".into()
                 } else {
                     "DVD Physical Format SL".into()
                 };
@@ -360,19 +360,19 @@ pub fn probe_disc<T: ScsiTransport>(
             capacity_is_estimated = true;
             match profile.family() {
                 DiscFamily::Cd => {
-                    capacity_source = "Sikker CD-reservegrænse (80 min)".into();
+                    capacity_source = "Safe CD fallback limit (80 min)".into();
                     360_000
                 }
                 DiscFamily::Dvd => {
-                    capacity_source = "Sikker DVD-reservegrænse (SL)".into();
+                    capacity_source = "Safe DVD fallback limit (SL)".into();
                     2_297_888
                 }
                 DiscFamily::Bd => {
-                    capacity_source = "Sikker BD-reservegrænse (SL)".into();
+                    capacity_source = "Safe BD fallback limit (SL)".into();
                     12_219_392
                 }
                 DiscFamily::Unknown => {
-                    capacity_source = "Standard reservegrænse".into();
+                    capacity_source = "Default fallback limit".into();
                     360_000
                 }
             }
@@ -381,7 +381,7 @@ pub fn probe_disc<T: ScsiTransport>(
 
     if capacity_is_estimated {
         warnings.push(
-            "Kapacitet er estimeret — motoren beskærer pænt hvis drevet melder LBA out of range."
+            "Capacity is estimated - the engine will truncate cleanly if the drive reports LBA out of range."
                 .into(),
         );
     }

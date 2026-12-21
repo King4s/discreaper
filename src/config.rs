@@ -100,7 +100,7 @@ impl AppConfig {
             }
         }
         let body = format!(
-            "# DiscReaper indstillinger\n\
+            "# DiscReaper settings\n\
              theme={}\n\
              default_out_dir={}\n\
              fast_only={}\n\
@@ -152,14 +152,14 @@ mod tests {
 
         let mut cfg = AppConfig::default();
         cfg.theme = "dark".into();
-        cfg.default_out_dir = r"D:\Redning".into();
+        cfg.default_out_dir = r"D:\Rescue".into();
         cfg.retries = 25;
         cfg.beep_enabled = false;
         cfg.save_to(&p).unwrap();
 
         let loaded = AppConfig::load_from(&p);
         assert_eq!(loaded.theme, "dark");
-        assert_eq!(loaded.default_out_dir, r"D:\Redning");
+        assert_eq!(loaded.default_out_dir, r"D:\Rescue");
         assert_eq!(loaded.retries, 25);
         assert!(!loaded.beep_enabled);
         let _ = fs::remove_dir_all(&dir);

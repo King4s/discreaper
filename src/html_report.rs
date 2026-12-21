@@ -50,7 +50,7 @@ pub fn write_html_report(
             esc(m.risk.label())
         )
     } else {
-        "<div class='card'><div class='k'>MEDIA ID</div><div class='v'>—</div><div class='sub'>Ikke aflæst</div></div>".into()
+        "<div class='card'><div class='k'>MEDIA ID</div><div class='v'>-</div><div class='sub'>Not available</div></div>".into()
     };
 
     let mut rows_html = String::new();
@@ -58,12 +58,12 @@ pub fn write_html_report(
     if let Some(dmg) = damage {
         for fh in &dmg.files {
             let cat = match fh.file.category {
-                crate::fs_probe::FileCategory::Photo => "FOTO",
+                crate::fs_probe::FileCategory::Photo => "IMG",
                 crate::fs_probe::FileCategory::Video => "VID",
-                crate::fs_probe::FileCategory::Encrypted => "KRYP",
-                crate::fs_probe::FileCategory::Archive => "ARK",
-                crate::fs_probe::FileCategory::Audio => "MUS",
-                crate::fs_probe::FileCategory::Other => "FIL",
+                crate::fs_probe::FileCategory::Encrypted => "ENC",
+                crate::fs_probe::FileCategory::Archive => "ARC",
+                crate::fs_probe::FileCategory::Audio => "AUD",
+                crate::fs_probe::FileCategory::Other => "FILE",
             };
             let cls = if fh.is_damaged() { "bad" } else { "ok" };
             rows_html.push_str(&format!(
@@ -83,10 +83,10 @@ pub fn write_html_report(
 
     let html = format!(
         r#"<!doctype html>
-<html lang="da">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>DiscReaper Rapport — {img_name}</title>
+<title>DiscReaper Report - {img_name}</title>
 <style>
   body {{ background:#0b0f0c; color:#b8ffbe; font-family:Consolas,monospace; margin:0; padding:24px; }}
   h1 {{ color:#4eff68; margin:0 0 6px; letter-spacing:1px; }}
@@ -108,31 +108,31 @@ pub fn write_html_report(
 </style>
 </head>
 <body>
-<h1>DISCREAPER // OPTISK RETTINGS-RAPPORT</h1>
+<h1>DISCREAPER // OPTICAL RECOVERY REPORT</h1>
 <div class="subhead">{disc} · Fingerprint: {fp} · SHA-256: {sha}</div>
 <div class="grid">
-  <div class="card"><div class="k">REDDET</div><div class="v">{pct:.3}%</div><div class="sub">{good} / {total} sektorer</div></div>
-  <div class="card"><div class="k">DÅRLIGE / MANGLENDE</div><div class="v">{bad}</div><div class="sub">Uprøvet:{unt} · Trim:{trim} · Scrape:{scr}</div></div>
+  <div class="card"><div class="k">RECOVERED</div><div class="v">{pct:.3}%</div><div class="sub">{good} / {total} sectors</div></div>
+  <div class="card"><div class="k">BAD / MISSING</div><div class="v">{bad}</div><div class="sub">Untried:{unt} · Trim:{trim} · Scrape:{scr}</div></div>
   {media_html}
 </div>
 <div class="platter-wrap">
   <canvas id="disc" width="380" height="380"></canvas>
   <div>
-    <div style="margin-bottom:10px">■ <span style="color:#38e858">God</span> &nbsp; ■ <span style="color:#f5c542">Trim</span> &nbsp; ■ <span style="color:#ff8c00">Scrape</span> &nbsp; ■ <span style="color:#ff3d3d">Dårlig</span> &nbsp; ■ <span style="color:#445047">Uprøvet</span></div>
-    <div id="tip">Hold musen over skiven for at inspicere LBA og fil...</div>
+    <div style="margin-bottom:10px">■ <span style="color:#38e858">Good</span> &nbsp; ■ <span style="color:#f5c542">Trim</span> &nbsp; ■ <span style="color:#ff8c00">Scrape</span> &nbsp; ■ <span style="color:#ff3d3d">Bad</span> &nbsp; ■ <span style="color:#445047">Untried</span></div>
+    <div id="tip">Hover over the disc to inspect LBA and file...</div>
   </div>
 </div>
 <div class="controls">
-  <button onclick="filt('ALL')">Alle</button>
-  <button onclick="filt('DMG')">Beskadigede</button>
-  <button onclick="filt('FOTO')">Foto</button>
+  <button onclick="filt('ALL')">All</button>
+  <button onclick="filt('DMG')">Damaged</button>
+  <button onclick="filt('IMG')">Photo</button>
   <button onclick="filt('VID')">Video</button>
-  <button onclick="filt('KRYP')">Kryp</button>
-  <button onclick="filt('ARK')">Arkiv</button>
-  <button onclick="filt('MUS')">Musik</button>
-  <input id="q" placeholder="Søg filnavn..." oninput="applyFilter()">
+  <button onclick="filt('ENC')">Encrypted</button>
+  <button onclick="filt('ARC')">Archive</button>
+  <button onclick="filt('AUD')">Audio</button>
+  <input id="q" placeholder="Search filename..." oninput="applyFilter()">
 </div>
-<table id="tbl"><thead><tr><th>Type</th><th>Sundhed</th><th>Mangler (sek)</th><th>Sti</th></tr></thead><tbody>
+<table id="tbl"><thead><tr><th>Type</th><th>Health</th><th>Missing (sec)</th><th>Path</th></tr></thead><tbody>
 {rows_html}
 </tbody></table>
 <script>
@@ -164,7 +164,7 @@ cv.onmousemove = (e) => {{
   const idx = Math.min(n-1, Math.floor(frac * n));
   let hit = FILES.find(f => lba >= f[0] && lba < f[1]);
   document.getElementById('tip').innerHTML =
-    'LBA: <b>'+lba+'</b> ('+(frac*100).toFixed(1)+'%)<br>Status: <b>'+STATES[idx]+'</b><br>Fil: '+(hit?hit[2]:'—');
+    'LBA: <b>'+lba+'</b> ('+(frac*100).toFixed(1)+'%)<br>Status: <b>'+STATES[idx]+'</b><br>File: '+(hit?hit[2]:'-');
 }};
 let curMode='ALL';
 function filt(m){{ curMode=m; applyFilter(); }}

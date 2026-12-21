@@ -13,10 +13,10 @@ pub enum ArchivalRisk {
 impl ArchivalRisk {
     pub fn label(self) -> &'static str {
         match self {
-            Self::HighQuality => "HØJ KVALITET (lav disc-rot risiko)",
-            Self::Medium => "MELLEM KVALITET",
-            Self::HighRotRisk => "HØJ RISIKO (red først!)",
-            Self::Unknown => "Ukendt holdbarhed",
+            Self::HighQuality => "HIGH QUALITY (low disc-rot risk)",
+            Self::Medium => "MEDIUM QUALITY",
+            Self::HighRotRisk => "HIGH RISK (rescue first!)",
+            Self::Unknown => "Unknown durability",
         }
     }
 }
@@ -63,13 +63,13 @@ fn probe_cd_atip<T: ScsiTransport>(drive: &mut MmcDrive<T>) -> Option<MediaIdent
 /// Classifies common CD-R/CD-RW ATIP Lead-In start times (MMC Format 0x04).
 pub fn lookup_cd_atip(m: u8, s: u8, f: u8, code: String) -> MediaIdentity {
     let (manufacturer, dye_or_type, risk) = match (m, s, f) {
-        (97, 24, 0..=9) => ("Taiyo Yuden", "Cyanine (Type 0 — legendarisk arkiv)", ArchivalRisk::HighQuality),
-        (97, 34, 20..=29) => ("Verbatim / Mitsubishi Chemical", "Super Azo (høj holdbarhed)", ArchivalRisk::HighQuality),
-        (97, 27, 50..=59) => ("Mitsui Toatsu / MAM-A", "Phthalocyanine (guld/arkiv)", ArchivalRisk::HighQuality),
+        (97, 24, 0..=9) => ("Taiyo Yuden", "Cyanine (Type 0 - archival reference)", ArchivalRisk::HighQuality),
+        (97, 34, 20..=29) => ("Verbatim / Mitsubishi Chemical", "Super Azo (high durability)", ArchivalRisk::HighQuality),
+        (97, 27, 50..=59) => ("Mitsui Toatsu / MAM-A", "Phthalocyanine (gold/archival)", ArchivalRisk::HighQuality),
         (97, 24, 10..=19) => ("Sony Corporation", "Cyanine / Phthalocyanine", ArchivalRisk::HighQuality),
-        (97, 26, 60..=69) => ("CMC Magnetics", "Phthalocyanine (varierende)", ArchivalRisk::HighRotRisk),
+        (97, 26, 60..=69) => ("CMC Magnetics", "Phthalocyanine (variable quality)", ArchivalRisk::HighRotRisk),
         (97, 26, 50..=59) => ("Lead Data", "Phthalocyanine", ArchivalRisk::HighRotRisk),
-        (97, 27, 20..=29) => ("Princo Corporation", "Phthalocyanine (kendt for disc-rot)", ArchivalRisk::HighRotRisk),
+        (97, 27, 20..=29) => ("Princo Corporation", "Phthalocyanine (known for disc-rot)", ArchivalRisk::HighRotRisk),
         (97, 28, 10..=19) => ("Gigastorage", "Phthalocyanine", ArchivalRisk::HighRotRisk),
         (97, 15, 10..=19) => ("Ritek Co.", "Phthalocyanine", ArchivalRisk::Medium),
         (97, 17, 0..=9) => ("Moser Baer India (MBI)", "Phthalocyanine", ArchivalRisk::Medium),
@@ -77,10 +77,10 @@ pub fn lookup_cd_atip(m: u8, s: u8, f: u8, code: String) -> MediaIdentity {
         (97, 25, 30..=39) => ("Optodisc", "Phthalocyanine", ArchivalRisk::HighRotRisk),
         (97, 27, 10..=19) => ("Plasmon Data Systems", "Phthalocyanine", ArchivalRisk::HighRotRisk),
         (97, 26, 40..=49) => ("Fuji / Fuji Film", "Phthalocyanine", ArchivalRisk::Medium),
-        (97, 26, 0..=9) => ("Forstærk / CMC Magnetics", "Phthalocyanine", ArchivalRisk::HighRotRisk),
+        (97, 26, 0..=9) => ("CMC Magnetics", "Phthalocyanine", ArchivalRisk::HighRotRisk),
         (97, 32, 10..=19) => ("Prodisc Technology", "Phthalocyanine", ArchivalRisk::Medium),
         (97, 18, 60..=69) => ("SKC / Sunrize", "Cyanine", ArchivalRisk::Medium),
-        _ => ("Ukendt ATIP-producent", "CD-R/RW dye", ArchivalRisk::Unknown),
+        _ => ("Unknown ATIP manufacturer", "CD-R/RW dye", ArchivalRisk::Unknown),
     };
 
     MediaIdentity {
@@ -132,27 +132,27 @@ fn probe_dvd_mid<T: ScsiTransport>(drive: &mut MmcDrive<T>) -> Option<MediaIdent
 pub fn lookup_dvd_mid(raw_mid: &str, source: &'static str) -> MediaIdentity {
     let upper = raw_mid.to_ascii_uppercase();
     let (manufacturer, dye_or_type, risk) = if upper.contains("TYG") || upper.contains("YUDEN") {
-        ("Taiyo Yuden (Japan)", "Reference arkiv-dye", ArchivalRisk::HighQuality)
+        ("Taiyo Yuden (Japan)", "Reference archival dye", ArchivalRisk::HighQuality)
     } else if upper.contains("MCC") || upper.contains("MKM") {
-        ("Verbatim / Mitsubishi Chemical", "AZO dye (høj holdbarhed)", ArchivalRisk::HighQuality)
+        ("Verbatim / Mitsubishi Chemical", "AZO dye (high durability)", ArchivalRisk::HighQuality)
     } else if upper.contains("RICOHJPN") {
-        ("Ricoh Japan", "Høj kvalitet DVD+R", ArchivalRisk::HighQuality)
+        ("Ricoh Japan", "High quality DVD+R", ArchivalRisk::HighQuality)
     } else if upper.contains("SONY") {
-        ("Sony Corporation", "God arkivkvalitet", ArchivalRisk::HighQuality)
+        ("Sony Corporation", "Good archival quality", ArchivalRisk::HighQuality)
     } else if upper.contains("RITEK") {
-        ("Ritek Co.", "Mellemkvalitet", ArchivalRisk::Medium)
+        ("Ritek Co.", "Medium quality", ArchivalRisk::Medium)
     } else if upper.contains("PRODISC") {
-        ("Prodisc Technology", "Mellemkvalitet", ArchivalRisk::Medium)
+        ("Prodisc Technology", "Medium quality", ArchivalRisk::Medium)
     } else if upper.contains("MBI") {
-        ("Moser Baer India", "Mellemkvalitet", ArchivalRisk::Medium)
+        ("Moser Baer India", "Medium quality", ArchivalRisk::Medium)
     } else if upper.contains("CMC MAG") || upper.contains("CMCMAG") {
-        ("CMC Magnetics", "Budget-medie (højere disc-rot risiko)", ArchivalRisk::HighRotRisk)
+        ("CMC Magnetics", "Budget media (higher disc-rot risk)", ArchivalRisk::HighRotRisk)
     } else if upper.contains("OPTODISC") {
-        ("Optodisc", "Budget-medie (risiko for læsefejl)", ArchivalRisk::HighRotRisk)
+        ("Optodisc", "Budget media (read error risk)", ArchivalRisk::HighRotRisk)
     } else if upper.contains("PRINCO") {
-        ("Princo Corporation", "Kendt for hurtig nedbrydning", ArchivalRisk::HighRotRisk)
+        ("Princo Corporation", "Known for rapid degradation", ArchivalRisk::HighRotRisk)
     } else {
-        ("Ukendt DVD-producent", "DVD±R/RW dye", ArchivalRisk::Unknown)
+        ("Unknown DVD manufacturer", "DVD±R/RW dye", ArchivalRisk::Unknown)
     };
 
     MediaIdentity {

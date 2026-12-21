@@ -49,13 +49,13 @@ pub fn carve_image(
     mut on_progress: impl FnMut(u64, u64),
 ) -> Result<CarveSummary> {
     let file_len = fs::metadata(image_path)
-        .with_context(|| format!("Kunne ikke åbne {}", image_path.display()))?
+        .with_context(|| format!("Could not open {}", image_path.display()))?
         .len();
     let ss = opts.sector_size.max(SEC as u64);
     let total_sectors = file_len / ss;
 
-    let intact_dir = out_dir.join("intakte");
-    let partial_dir = out_dir.join("delvise");
+    let intact_dir = out_dir.join("intact");
+    let partial_dir = out_dir.join("partial");
     fs::create_dir_all(&intact_dir)?;
     fs::create_dir_all(&partial_dir)?;
 

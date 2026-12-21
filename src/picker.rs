@@ -42,9 +42,9 @@ impl PickerFilter {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Damaged => "Beskadigede",
-            Self::MediaOnly => "Foto/Video/Kryp",
-            Self::All => "Alle",
+            Self::Damaged => "Damaged",
+            Self::MediaOnly => "Media & Crypto",
+            Self::All => "All",
         }
     }
 }
@@ -102,7 +102,7 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
     let mut list_state = ListState::default();
     let mut mounted_drive: Option<String> = None;
     let mut status_msg = String::from(
-        "Tip: Tryk [O] for at mounte ISO'en og kigge i Stifinder før du vælger filer!",
+        "Tip: Press [O] to mount the ISO and inspect files in Explorer before selecting!",
     );
 
     loop {
@@ -183,9 +183,9 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                             }
                         }
                         status_msg = if any_unselected {
-                            "Markerede alle beskadigede billeder, videoer og krypterede filer.".into()
+                            "Selected all damaged photos, videos, and encrypted/archive files.".into()
                         } else {
-                            "Fjernede markering på billeder, videoer og krypterede filer.".into()
+                            "Cleared selection on photos, videos, and encrypted/archive files.".into()
                         };
                     }
                     KeyCode::Char('a' | 'A') => {
@@ -200,9 +200,9 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                             }
                         }
                         status_msg = if any_unselected {
-                            "Markerede alle beskadigede filer.".into()
+                            "Selected all damaged files.".into()
                         } else {
-                            "Fjernede markering på alle filer.".into()
+                            "Cleared selection on all files.".into()
                         };
                     }
                     KeyCode::Char('f' | 'F') => {
@@ -213,14 +213,14 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                         match mount_iso(image_path) {
                             Ok(Some(drv)) => {
                                 open_in_explorer(&format!("{drv}\\"));
-                                status_msg = format!("Mountet som {drv} og åbnet i Stifinder.");
+                                status_msg = format!("Mounted as {drv} and opened in Explorer.");
                                 mounted_drive = Some(drv);
                             }
                             Ok(None) => {
-                                status_msg = "Mountet, men fandt intet drevbogstav.".into();
+                                status_msg = "Mounted, but no drive letter was returned.".into();
                             }
                             Err(e) => {
-                                status_msg = format!("Mount-fejl: {e}");
+                                status_msg = format!("Mount error: {e}");
                             }
                         }
                     }
@@ -228,9 +228,9 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                         match unmount_iso(image_path) {
                             Ok(()) => {
                                 mounted_drive = None;
-                                status_msg = "ISO afmonteret.".into();
+                                status_msg = "ISO unmounted.".into();
                             }
-                            Err(e) => status_msg = format!("Afmonterings-fejl: {e}"),
+                            Err(e) => status_msg = format!("Unmount error: {e}"),
                         }
                     }
                     KeyCode::Enter => {
@@ -248,7 +248,7 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                         }
                         if ranges.is_empty() {
                             status_msg =
-                                "Ingen filer markeret! Brug [Space] eller [M] først.".into();
+                                "No files selected! Use [Space] or [M] first.".into();
                             continue;
                         }
                         // Always dismount before opening ISO for write!
@@ -323,7 +323,7 @@ fn draw_picker(
         .split(frame.area());
 
     let mount_badge = mounted
-        .map(|d| format!(" | MOUNTET: {d} "))
+        .map(|d| format!(" | MOUNTED: {d} "))
         .unwrap_or_default();
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
@@ -334,7 +334,7 @@ fn draw_picker(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            " {} | Filter: {} | Valgt: {} filer ({} manglende sek){}",
+            " {} | Filter: {} | Selected: {} files ({} missing sec){}",
             report.scan.volume_label,
             filter.label(),
             sel_files,
@@ -360,7 +360,7 @@ fn draw_picker(
                 Color::Green
             };
             let text = format!(
-                "{mark} [{}] {:>6.2}%  mangler:{:>6}  {:>9}  {}",
+                "{mark} [{}] {:>6.2}%  missing:{:>6}  {:>9}  {}",
                 fh.file.category.tag(),
                 fh.health_pct,
                 fh.missing_sectors,
@@ -375,7 +375,7 @@ fn draw_picker(
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" Filer ({}) ", visible.len())),
+                .title(format!(" Files ({}) ", visible.len())),
         )
         .highlight_style(
             Style::default()
@@ -393,7 +393,7 @@ fn draw_picker(
     frame.render_widget(status, status_area);
 
     let footer = Paragraph::new(
-        " [Space] Vælg  [M] Besk. Foto/Video  [A] Alle besk.  [F] Filter  [O] Mount+Åbn  [U] Afmontér  [Enter] Red valgte  [Q] Afslut ",
+        " [Space] Toggle  [M] Damaged Media  [A] All Damaged  [F] Filter  [O] Mount+Open  [U] Unmount  [Enter] Rescue Selected  [Q] Cancel ",
     )
     .style(
         Style::default()

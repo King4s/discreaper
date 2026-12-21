@@ -50,11 +50,11 @@ impl DvdTabState {
             ffmpeg_info,
             busy: Arc::new(Mutex::new(false)),
             progress_pct: Arc::new(Mutex::new(0.0)),
-            status: Arc::new(Mutex::new("Vælg en DVD ISO/BIN eller VIDEO_TS-mappe.".into())),
+            status: Arc::new(Mutex::new("Select a DVD ISO/BIN or VIDEO_TS folder.".into())),
             stamp_target: String::new(),
             stamp_date: String::new(),
             stamp_overwrite_exif: false,
-            stamp_status: Arc::new(Mutex::new("Klar (fx D:\\Restore og dato 2009-08-10).".into())),
+            stamp_status: Arc::new(Mutex::new("Ready (e.g. D:\\Restore and date 2009-08-10).".into())),
         }
     }
 
@@ -68,15 +68,15 @@ impl DvdTabState {
                 self.titles = titles;
                 if let Ok(mut s) = self.status.lock() {
                     *s = if count == 0 {
-                        "Ingen DVD-Video/VOB/VCD-titler fundet.".into()
+                        "No DVD-Video/VOB/VCD titles found.".into()
                     } else {
-                        format!("Fundet {count} video-titler klar til konvertering!")
+                        format!("Found {count} video titles ready to convert!")
                     };
                 }
             }
             Err(e) => {
                 if let Ok(mut s) = self.status.lock() {
-                    *s = format!("Scan-fejl: {e}");
+                    *s = format!("Scan error: {e}");
                 }
             }
         }
@@ -102,7 +102,7 @@ pub fn render_dvd_tab(
                     let short: String = info.chars().take(36).collect();
                     ui.colored_label(p.good, format!("ffmpeg ✓ ({short})"));
                 } else {
-                    ui.colored_label(p.err, "⚠ ffmpeg mangler (winget install Gyan.FFmpeg)");
+                    ui.colored_label(p.err, "⚠ ffmpeg missing (winget install Gyan.FFmpeg)");
                 }
             });
         });
@@ -110,7 +110,7 @@ pub fn render_dvd_tab(
         ui.horizontal(|ui| {
             ui.label("Input: ");
             ui.add(egui::TextEdit::singleline(&mut state.input_path).desired_width(380.0));
-            if ui.button("Vælg ISO/BIN...").clicked() {
+            if ui.button("Select ISO/BIN...").clicked() {
                 if let Some(f) = rfd::FileDialog::new()
                     .add_filter("Optical Image", &["iso", "bin"])
                     .pick_file()
@@ -118,7 +118,7 @@ pub fn render_dvd_tab(
                     state.scan_input(f);
                 }
             }
-            if ui.button("Vælg VIDEO_TS...").clicked() {
+            if ui.button("Select VIDEO_TS...").clicked() {
                 if let Some(d) = rfd::FileDialog::new().pick_folder() {
                     state.scan_input(d);
                 }
@@ -131,38 +131,38 @@ pub fn render_dvd_tab(
         ui.horizontal(|ui| {
             ui.label("Output:");
             ui.add(egui::TextEdit::singleline(&mut state.output_dir).desired_width(380.0));
-            if ui.button("Mappe...").clicked() {
+            if ui.button("Folder...").clicked() {
                 if let Some(d) = rfd::FileDialog::new().pick_folder() {
                     state.output_dir = d.to_string_lossy().to_string();
                 }
             }
-            if !state.output_dir.is_empty() && ui.button("📂 Åbn mappe").clicked() {
+            if !state.output_dir.is_empty() && ui.button("Open folder").clicked() {
                 open_in_explorer(&state.output_dir);
             }
         });
 
         ui.horizontal(|ui| {
-            ui.label("Format:");
+            ui.label("Preset:");
             ui.radio_value(&mut state.preset, VideoPreset::CloudMp4, "Cloud MP4 (25fps)");
             ui.radio_value(&mut state.preset, VideoPreset::Smooth50Mp4, "Smooth 50/60fps");
-            ui.radio_value(&mut state.preset, VideoPreset::LosslessMkv, "Tabsfri MKV");
+            ui.radio_value(&mut state.preset, VideoPreset::LosslessMkv, "Lossless MKV");
         });
         ui.horizontal(|ui| {
             if state.preset != VideoPreset::LosslessMkv {
-                ui.label("Kvalitet (CRF):");
-                ui.add(egui::Slider::new(&mut state.crf, 16..=24).text("lavere = bedre"));
+                ui.label("Quality (CRF):");
+                ui.add(egui::Slider::new(&mut state.crf, 16..=24).text("lower = better"));
             }
-            if ui.checkbox(&mut state.include_menus, "Inkludér DVD-menuer").changed()
+            if ui.checkbox(&mut state.include_menus, "Include DVD menus").changed()
                 && !state.input_path.is_empty()
             {
                 state.scan_input(PathBuf::from(&state.input_path));
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Dato (valgfri):");
+            ui.label("Date (optional):");
             ui.add(
                 egui::TextEdit::singleline(&mut state.date_override)
-                    .hint_text("ÅÅÅÅ-MM-DD (blank = brug skivedato)")
+                    .hint_text("YYYY-MM-DD (blank = use disc date)")
                     .desired_width(240.0),
             );
         });
@@ -180,7 +180,7 @@ pub fn render_dvd_tab(
             .add_enabled(
                 can_start,
                 egui::Button::new(
-                    egui::RichText::new("▶ KONVERTÉR VALGTE TITLER")
+                    egui::RichText::new("▶ CONVERT SELECTED TITLES")
                         .color(p.accent)
                         .strong()
                         .size(14.0),
@@ -208,7 +208,7 @@ pub fn render_dvd_tab(
                     Ok(ts) => Some(ts),
                     Err(e) => {
                         if let Ok(mut s) = state.status.lock() {
-                            *s = format!("Dato-fejl: {e}");
+                            *s = format!("Date error: {e}");
                         }
                         return;
                     }
@@ -228,7 +228,7 @@ pub fn render_dvd_tab(
                     let out_name = format!("{label}_{}.{}", t.id, preset.ext());
                     let out_file = out_dir.join(out_name);
                     if let Ok(mut s) = stat.lock() {
-                        *s = format!("Konverterer {}/{}: {} → {}...", idx + 1, total_jobs, t.display_name, out_file.display());
+                        *s = format!("Converting {}/{}: {} -> {}...", idx + 1, total_jobs, t.display_name, out_file.display());
                     }
                     let prog_inner = prog.clone();
                     let res = convert_title_set(
@@ -250,7 +250,7 @@ pub fn render_dvd_tab(
                         Ok(()) => ok_count += 1,
                         Err(e) => {
                             if let Ok(mut s) = stat.lock() {
-                                *s = format!("Fejl på {}: {e}", t.id);
+                                *s = format!("Error on {}: {e}", t.id);
                             }
                             if let Ok(mut b) = busy.lock() {
                                 *b = false;
@@ -263,7 +263,7 @@ pub fn render_dvd_tab(
                     *g = 100.0;
                 }
                 if let Ok(mut s) = stat.lock() {
-                    *s = format!("✓ Færdig! Konverterede {ok_count}/{total_jobs} titler til {}", out_dir.display());
+                    *s = format!("Done! Converted {ok_count}/{total_jobs} titles to {}", out_dir.display());
                 }
                 if let Ok(mut b) = busy.lock() {
                     *b = false;
@@ -277,9 +277,9 @@ pub fn render_dvd_tab(
 
     ui.add_space(6.0);
     retro_frame(p).show(ui, |ui| {
-        ui.strong(format!("FUNDNE TITLER ({})", state.titles.len()));
+        ui.strong(format!("DETECTED TITLES ({})", state.titles.len()));
         if state.titles.is_empty() {
-            ui.label("Ingen titler indlæst endnu. Vælg en DVD-Video ISO eller VIDEO_TS-mappe.");
+            ui.label("No titles loaded yet. Select a DVD-Video ISO or VIDEO_TS folder.");
             return;
         }
         egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
@@ -288,7 +288,7 @@ pub fn render_dvd_tab(
                 let dt = t
                     .timestamp
                     .map(|ts| ts.to_date_str())
-                    .unwrap_or_else(|| "ukendt dato".into());
+                    .unwrap_or_else(|| "no date".into());
                 ui.horizontal(|ui| {
                     if let Some(sel) = state.selected.get_mut(i) {
                         ui.checkbox(sel, "");
@@ -296,7 +296,7 @@ pub fn render_dvd_tab(
                     ui.colored_label(
                         p.good,
                         format!(
-                            "{:<14}  {:>7.1} MiB  ({} dele)  [{dt}]  {}",
+                            "{:<14}  {:>7.1} MiB  ({} parts)  [{dt}]  {}",
                             t.id, mb, t.part_count, t.display_name
                         ),
                     );
@@ -307,30 +307,30 @@ pub fn render_dvd_tab(
 
     ui.add_space(6.0);
     retro_frame(p).show(ui, |ui| {
-        ui.heading("DATOMÆRK EKSISTERENDE VIDEO & BILLEDER (Google Fotos / iCloud)");
+        ui.heading("STAMP DATES ON EXISTING VIDEOS & PHOTOS (Google Photos / iCloud)");
         ui.horizontal(|ui| {
-            ui.label("Mappe/fil:");
+            ui.label("Path:");
             ui.add(egui::TextEdit::singleline(&mut state.stamp_target).desired_width(340.0));
-            if ui.button("Vælg mappe...").clicked() {
+            if ui.button("Folder...").clicked() {
                 if let Some(d) = rfd::FileDialog::new().pick_folder() {
                     state.stamp_target = d.to_string_lossy().to_string();
                 }
             }
-            if ui.button("Vælg fil...").clicked() {
+            if ui.button("File...").clicked() {
                 if let Some(f) = rfd::FileDialog::new().pick_file() {
                     state.stamp_target = f.to_string_lossy().to_string();
                 }
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Dato:     ");
+            ui.label("Date:");
             ui.add(
                 egui::TextEdit::singleline(&mut state.stamp_date)
-                    .hint_text("2009-08-10 eller 2009-08-10 14:30")
+                    .hint_text("2009-08-10 or 2009-08-10 14:30")
                     .desired_width(220.0),
             );
-            ui.checkbox(&mut state.stamp_overwrite_exif, "Overskriv eksisterende EXIF");
-            if ui.button("📅 SÆT DATO").clicked()
+            ui.checkbox(&mut state.stamp_overwrite_exif, "Overwrite existing EXIF");
+            if ui.button("SET DATE").clicked()
                 && !state.stamp_target.is_empty()
                 && !state.stamp_date.is_empty()
             {
@@ -340,20 +340,20 @@ pub fn render_dvd_tab(
                         let ow = state.stamp_overwrite_exif;
                         let st_slot = state.stamp_status.clone();
                         if let Ok(mut s) = st_slot.lock() {
-                            *s = format!("Datomærker {} til {}...", target.display(), ts.to_date_str());
+                            *s = format!("Stamping {} with {}...", target.display(), ts.to_date_str());
                         }
                         thread::spawn(move || {
                             let res = stamp_path_dates(&target, ts, ow);
                             if let Ok(mut s) = st_slot.lock() {
                                 *s = match res {
                                     Ok(sum) => format!(
-                                        "✓ Færdig! {} videoer mærket, {} JPG fik EXIF, {} filer opdateret ({} fejl).",
+                                        "Done! {} videos stamped, {} JPEGs got EXIF, {} files updated ({} errors).",
                                         sum.videos_stamped,
                                         sum.jpegs_exif_added,
                                         sum.files_touched,
                                         sum.errors.len()
                                     ),
-                                    Err(e) => format!("Fejl: {e}"),
+                                    Err(e) => format!("Error: {e}"),
                                 };
                             }
                             if beep_enabled {
@@ -363,7 +363,7 @@ pub fn render_dvd_tab(
                     }
                     Err(e) => {
                         if let Ok(mut s) = state.stamp_status.lock() {
-                            *s = format!("Ugyldig dato: {e}");
+                            *s = format!("Invalid date: {e}");
                         }
                     }
                 }

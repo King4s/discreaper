@@ -29,9 +29,9 @@ impl VideoPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::CloudMp4 => "Cloud MP4 (H.264 25fps — Google Photos / iCloud / TV)",
-            Self::Smooth50Mp4 => "Smooth 50/60fps MP4 (glidende gamle videokamera-optagelser)",
-            Self::LosslessMkv => "Tabsfri Remux (.mkv — lynhurtig, ingen rekomprimering)",
+            Self::CloudMp4 => "Cloud MP4 (H.264 25fps - Google Photos / iCloud / TV)",
+            Self::Smooth50Mp4 => "Smooth 50/60fps MP4 (bob deinterlace for camcorder DVDs)",
+            Self::LosslessMkv => "Lossless Remux (.mkv - fast stream copy, no re-encoding)",
         }
     }
 }
@@ -63,12 +63,12 @@ pub fn check_ffmpeg() -> Result<String> {
         .output()
         .map_err(|_| {
             anyhow!(
-                "ffmpeg blev ikke fundet på PATH.\n\
-                 Installer det med: winget install Gyan.FFmpeg"
+                "ffmpeg was not found on PATH.\n\
+                 Install it with: winget install Gyan.FFmpeg"
             )
         })?;
     if !out.status.success() {
-        return Err(anyhow!("ffmpeg returnerede en fejl under versionstjek."));
+        return Err(anyhow!("ffmpeg returned an error during version check."));
     }
     let first = String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -102,7 +102,7 @@ pub fn discover_titles(input: &Path, include_menus: bool) -> Result<(String, Vec
             2048u64
         };
         let mut reader = ImageSectorReader::open(input, ss)
-            .with_context(|| format!("Kunne ikke åbne image {}", input.display()))?;
+            .with_context(|| format!("Could not open image {}", input.display()))?;
         let scan = scan_content(&mut reader, 0, &[], 512);
         let label = if !scan.volume_label.trim().is_empty() {
             sanitize_name(&scan.volume_label)
@@ -170,9 +170,9 @@ fn classify_video_file(path: &str) -> Option<(GroupKey, String)> {
                 format!("VTS_{t_num:02}")
             };
             let display = if is_menu {
-                format!("Menu (Titel {t_num:02})")
+                format!("Menu (Title {t_num:02})")
             } else {
-                format!("Titel {t_num:02}")
+                format!("Title {t_num:02}")
             };
             return Some((
                 GroupKey {
@@ -193,7 +193,7 @@ fn classify_video_file(path: &str) -> Option<(GroupKey, String)> {
                 group_id: "VIDEO_TS_MENU".into(),
                 part_num: 0,
             },
-            "Hovedmenu".into(),
+            "Main Menu".into(),
         ));
     }
 
@@ -424,17 +424,17 @@ pub fn convert_title_set(
 
     let mut child = cmd
         .spawn()
-        .context("Kunne ikke starte ffmpeg — er det installeret?")?;
+        .context("Could not start ffmpeg - is it installed?")?;
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| anyhow!("Kunne ikke åbne stdin-pipe til ffmpeg"))?;
+        .ok_or_else(|| anyhow!("Could not open stdin pipe to ffmpeg"))?;
 
     let mut fed = 0u64;
     let total = title.total_bytes.max(1);
     let write_res: Result<()> = match &title.source {
         TitleSource::IsoExtents(exts) => {
-            let iso = input_iso.ok_or_else(|| anyhow!("Mangler ISO-sti til IsoExtents"))?;
+            let iso = input_iso.ok_or_else(|| anyhow!("Missing ISO path for IsoExtents"))?;
             let ss = if iso
                 .extension()
                 .and_then(|e| e.to_str())
@@ -500,7 +500,7 @@ pub fn convert_title_set(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!("ffmpeg fejlede: {}", stderr.trim()));
+        return Err(anyhow!("ffmpeg failed: {}", stderr.trim()));
     }
     if let Some(ts) = effective_ts {
         let _ = set_file_timestamps(out_file, ts);

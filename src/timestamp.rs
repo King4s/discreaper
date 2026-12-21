@@ -42,12 +42,12 @@ impl FileTimestamp {
         let dp: Vec<&str> = date_part.split('-').collect();
         if dp.len() != 3 {
             return Err(anyhow!(
-                "Ugyldigt datoformat: '{raw}' (brug fx 2009-08-14 eller 2009-08-14 12:30)"
+                "Invalid date format: '{raw}' (use e.g. 2009-08-14 or 2009-08-14 12:30)"
             ));
         }
-        let year: u16 = dp[0].parse().context("Ugyldigt årstal")?;
-        let month: u8 = dp[1].parse().context("Ugyldig måned")?;
-        let day: u8 = dp[2].parse().context("Ugyldig dag")?;
+        let year: u16 = dp[0].parse().context("Invalid year")?;
+        let month: u8 = dp[1].parse().context("Invalid month")?;
+        let day: u8 = dp[2].parse().context("Invalid day")?;
 
         let (hour, minute, second) = if let Some(tp) = time_part {
             let tparts: Vec<&str> = tp.split(':').collect();
@@ -69,7 +69,7 @@ impl FileTimestamp {
             tz_offset_mins: 0,
         };
         if !ts.is_valid() {
-            return Err(anyhow!("Dato uden for gyldigt område: '{raw}'"));
+            return Err(anyhow!("Date out of valid range: '{raw}'"));
         }
         Ok(ts)
     }
@@ -330,11 +330,11 @@ pub fn stamp_video_creation_time(path: &Path, ts: FileTimestamp) -> Result<()> {
 
     let out = cmd
         .output()
-        .context("Kunne ikke starte ffmpeg til datomærkning")?;
+        .context("Could not start ffmpeg for date stamping")?;
     if !out.status.success() {
         let _ = fs::remove_file(&tmp);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(anyhow!("ffmpeg datomærkning fejlede: {}", stderr.trim()));
+        return Err(anyhow!("ffmpeg date stamping failed: {}", stderr.trim()));
     }
     atomic_replace_file(&tmp, path)?;
     set_file_timestamps(path, ts)?;

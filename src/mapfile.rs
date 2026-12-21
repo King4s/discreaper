@@ -549,7 +549,7 @@ impl SectorMap {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "Mapfile sector_size ({file_sector_size}) matcher ikke nuværende læsetilstand ({expected_sector_size})"
+                    "Mapfile sector_size ({file_sector_size}) does not match current read mode ({expected_sector_size})"
                 ),
             ));
         }
@@ -561,7 +561,7 @@ impl SectorMap {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "Mapfile extent (pos=0x{pos_b:X}, size=0x{size_b:X}) er ikke justeret til sector_size={expected_sector_size}"
+                        "Mapfile extent (pos=0x{pos_b:X}, size=0x{size_b:X}) is not aligned to sector_size={expected_sector_size}"
                     ),
                 ));
             }

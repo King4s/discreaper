@@ -24,7 +24,7 @@ pub fn merge_images(
     sector_size: u64,
 ) -> Result<MergeSummary> {
     if inputs.len() < 2 {
-        return Err(anyhow!("Merge kræver mindst 2 input-images."));
+        return Err(anyhow!("Merge requires at least 2 input images."));
     }
 
     let mut maps = Vec::with_capacity(inputs.len());
@@ -33,10 +33,10 @@ pub fn merge_images(
 
     for (img_path, map_path) in inputs {
         let m = SectorMap::load(map_path, sector_size)
-            .with_context(|| format!("Kunne ikke læse mapfile {}", map_path.display()))?;
+            .with_context(|| format!("Could not read mapfile {}", map_path.display()))?;
         max_total = max_total.max(m.total_sectors());
         let f = File::open(img_path)
-            .with_context(|| format!("Kunne ikke åbne image {}", img_path.display()))?;
+            .with_context(|| format!("Could not open image {}", img_path.display()))?;
         maps.push(m);
         files.push(f);
     }

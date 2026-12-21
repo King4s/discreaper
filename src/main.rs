@@ -39,7 +39,7 @@ use crate::scsi::spti::enumerate_optical_drives;
 #[command(
     name = "discreaper",
     version,
-    about = "Hardcore Windows raw SCSI/SPTI direkte CD/DVD-læser og redningsværktøj"
+    about = "Hardcore Windows raw SCSI/SPTI direct-read CD/DVD recovery lab"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -48,31 +48,31 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start den grafiske Retro Hardware-Lab GUI (også standard uden argumenter)
+    /// Launch the graphical Dark/Retro Hardware-Lab GUI (default when run with no args)
     Gui,
 
-    /// Vis fundne optiske drev på systemet
+    /// List detected optical drives on the system
     List,
 
-    /// Undersøg skiven via rå SCSI (profil, C2, Media ID/ATIP/ADIP, TOC, billeder/video/musik)
+    /// Inspect a disc via raw SCSI (profile, C2, Media ID/ATIP/ADIP, TOC, media/crypto scan)
     Probe {
-        /// Drevbogstav eller enhedssti (fx E: eller \\.\E:)
+        /// Drive letter or device path (e.g. E: or \\.\E:)
         drive: String,
-        /// Overstyr sektorantal ved ødelagt TOC
+        /// Override sector count when TOC is damaged
         #[arg(long)]
         sectors: Option<u64>,
-        /// Spring hurtig ISO/UDF indholds-scanning over
+        /// Skip quick ISO/UDF content scan
         #[arg(long)]
         no_scan: bool,
-        /// Vis fil-liste (op til 100 filer) direkte uden at mounte
+        /// Print discovered file list (up to 100 entries) without mounting
         #[arg(long)]
         list_files: bool,
-        /// Tjek om skiven allerede er dumpet i denne mappe (via fingerprint)
+        /// Check if this disc fingerprint already exists in the given folder
         #[arg(long)]
         check_dir: Option<PathBuf>,
     },
 
-    /// Dump en CD/DVD med multi-fase redningsmotor, mapfile-resume og live TUI
+    /// Dump a CD/DVD with the multi-phase rescue engine, mapfile resume, and live TUI
     Dump {
         drive: String,
         #[arg(short, long)]
@@ -95,13 +95,13 @@ enum Commands {
         stop_after_stale: Option<u32>,
         #[arg(long)]
         no_speed_sweep: bool,
-        /// Start udefra og arbejd indad (godt mod disc-rot i yderkanten)
+        /// Start from outer edge inward (useful for disc-rot)
         #[arg(long)]
         outer_first: bool,
-        /// Termisk kølepause (sek) efter 12 fejl i træk (0 = fra)
+        /// Thermal cooldown pause (seconds) after 12 consecutive errors (0 = disabled)
         #[arg(long, default_value_t = 15)]
         cooldown_secs: u64,
-        /// Hurtig dump: spring defekte steder over og kør kun Copy (+ metadata)
+        /// Fast dump: skip bad areas and run Copy phase only (+ priority metadata)
         #[arg(long)]
         fast: bool,
         #[arg(long)]
@@ -134,7 +134,7 @@ enum Commands {
         cue: Option<PathBuf>,
     },
 
-    /// Analyser en eksisterende .iso/.bin + .map og vis hvilke filer der er ramt
+    /// Analyze an existing .iso/.bin + .map and list affected files
     Report {
         image: PathBuf,
         #[arg(long)]
@@ -145,12 +145,12 @@ enum Commands {
         session_lba: u64,
         #[arg(long)]
         sha256: bool,
-        /// Generer interaktiv visuel HTML-rapport med cirkulært CD/DVD-skivekort
+        /// Generate interactive HTML report with circular disc platter map
         #[arg(long)]
         html: bool,
     },
 
-    /// Åbn filvælger (mount/Stifinder) og kør kirurgisk Hammer på valgte filer
+    /// Open interactive file picker (mount/Explorer) and surgically Hammer selected files
     Rescue {
         drive: String,
         image: PathBuf,
@@ -174,7 +174,7 @@ enum Commands {
         sha256: bool,
     },
 
-    /// Forensic file carver: red foto/video fra rå sektorer selv med 100% dødt filsystem
+    /// Forensic file carver: recover photos/videos from raw sectors even with a dead filesystem
     Carve {
         image: PathBuf,
         #[arg(short, long)]
@@ -185,7 +185,7 @@ enum Commands {
         sector_size: u64,
     },
 
-    /// Fejl-tolerant fil-udpakning direkte fra ISO/BIN (intakte/ og delvist_reddede/)
+    /// Fault-tolerant file extraction directly from ISO/BIN (into intact/ and partial/)
     Extract {
         image: PathBuf,
         #[arg(short, long)]
@@ -196,17 +196,17 @@ enum Commands {
         sector_size: u64,
         #[arg(long, default_value_t = 0)]
         session_lba: u64,
-        /// Udpak alle filtyper (standard: kun billeder & video)
+        /// Extract all file types (default: photos, videos, encrypted, and archives)
         #[arg(long)]
         all_files: bool,
-        /// Spring beskadigede filer over
+        /// Skip damaged files
         #[arg(long)]
         only_intact: bool,
     },
 
-    /// Flet flere .iso/.bin dumps fra forskellige drev til én master-ISO
+    /// Merge multiple .iso/.bin dumps from different drives into a single master ISO
     Merge {
-        /// Mindst 2 image-filer (.map findes automatisk som <image>.map)
+        /// At least 2 image files (.map is loaded automatically as <image>.map)
         #[arg(required = true)]
         images: Vec<PathBuf>,
         #[arg(short, long)]
@@ -215,40 +215,40 @@ enum Commands {
         sector_size: u64,
     },
 
-    /// Konvertér DVD-Video (.iso/.bin/VIDEO_TS) eller VCD til Cloud-klar H.264 MP4 / tabsfri MKV
+    /// Convert DVD-Video (.iso/.bin/VIDEO_TS) or VCD to cloud-ready H.264 MP4 or lossless MKV
     ToMp4 {
-        /// DVD-image (.iso/.bin) eller VIDEO_TS-mappe
+        /// DVD image (.iso/.bin) or VIDEO_TS folder
         input: PathBuf,
-        /// Output-mappe til de konverterede filmfiler
+        /// Output directory for converted videos
         #[arg(short, long)]
         output_dir: PathBuf,
-        /// Format/preset
+        /// Encoding preset
         #[arg(long, value_enum, default_value_t = CliPreset::CloudMp4)]
         preset: CliPreset,
-        /// H.264 kvalitet CRF (16=arkiv, 18=standard, 23=kompakt)
+        /// H.264 quality CRF (16=archival, 18=default, 23=compact)
         #[arg(long, default_value_t = 18)]
         crf: u8,
-        /// Inkludér DVD-menuer (VIDEO_TS.VOB / VTS_XX_0.VOB)
+        /// Include DVD menus (VIDEO_TS.VOB / VTS_XX_0.VOB)
         #[arg(long)]
         include_menus: bool,
-        /// Sæt bestemt dato i MP4 creation_time (fx 2009-08-10; blank = brug skivens dato)
+        /// Set explicit creation_time date (e.g. 2009-08-10; blank = use disc date)
         #[arg(long)]
         date: Option<String>,
     },
 
-    /// Datomærk eksisterende videoer (MP4/MOV/MKV creation_time) og billeder (EXIF + fildato)
+    /// Stamp existing videos (MP4/MOV/MKV creation_time) and images (EXIF + file date)
     SetDate {
-        /// Fil eller mappe (fx D:\Restore)
+        /// File or directory (e.g. D:\Restore)
         path: PathBuf,
-        /// Dato/tid (fx 2009-08-10 eller "2009-08-10 14:30")
+        /// Date/time (e.g. 2009-08-10 or "2009-08-10 14:30")
         #[arg(short, long)]
         date: String,
-        /// Overskriv også eksisterende EXIF-dato på billeder
+        /// Overwrite existing EXIF dates on JPEGs
         #[arg(long)]
         overwrite_exif: bool,
     },
 
-    /// Stak-mode: smid skiver i én efter én (auto-skip musik, auto-resume, auto-eject)
+    /// Stack/batch mode: feed discs one by one (auto-skip music, auto-resume, auto-eject)
     Batch {
         drive: String,
         #[arg(long)]

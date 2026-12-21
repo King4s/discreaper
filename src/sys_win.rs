@@ -49,7 +49,7 @@ pub fn relaunch_as_admin() -> anyhow::Result<()> {
 
 #[cfg(not(windows))]
 pub fn relaunch_as_admin() -> anyhow::Result<()> {
-    Err(anyhow::anyhow!("Kun understøttet på Windows"))
+    Err(anyhow::anyhow!("Only supported on Windows"))
 }
 
 /// Returns free disk space (bytes available to caller) for the volume containing `path`.

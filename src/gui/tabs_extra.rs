@@ -47,7 +47,7 @@ impl ExtraTabsState {
         Self {
             batch_only_media: true,
             batch_fast: true,
-            carve_status: Arc::new(Mutex::new("Klar.".into())),
+            carve_status: Arc::new(Mutex::new("Ready.".into())),
             ..Default::default()
         }
     }
@@ -75,15 +75,15 @@ impl ExtraTabsState {
                         })
                         .collect();
                     self.files_status = format!(
-                        "Indlæst: {} filer ({} beskadigede).",
+                        "Loaded: {} files ({} damaged).",
                         rep.files.len(),
                         rep.damaged_count()
                     );
                     self.loaded_report = Some(rep);
                 }
-                Err(e) => self.files_status = format!("Analyse-fejl: {e}"),
+                Err(e) => self.files_status = format!("Analysis error: {e}"),
             },
-            Err(e) => self.files_status = format!("Map-fejl: {e}"),
+            Err(e) => self.files_status = format!("Map error: {e}"),
         }
     }
 }
@@ -112,7 +112,7 @@ pub fn render_files_tab(
         ui.horizontal(|ui| {
             ui.label("Image:");
             ui.add(egui::TextEdit::singleline(&mut state.rescue_image).desired_width(360.0));
-            if ui.button("Vælg ISO/BIN...").clicked() {
+            if ui.button("Select ISO/BIN...").clicked() {
                 if let Some(f) = rfd::FileDialog::new()
                     .add_filter("Optical Image", &["iso", "bin"])
                     .pick_file()
@@ -120,33 +120,33 @@ pub fn render_files_tab(
                     state.load_image_for_rescue(f);
                 }
             }
-            if ui.button("Indlæs").clicked() && !state.rescue_image.is_empty() {
+            if ui.button("Load").clicked() && !state.rescue_image.is_empty() {
                 state.load_image_for_rescue(PathBuf::from(&state.rescue_image));
             }
         });
 
         ui.horizontal(|ui| {
-            if ui.button("Mount + Stifinder").clicked() && !state.rescue_image.is_empty() {
+            if ui.button("Mount + Explorer").clicked() && !state.rescue_image.is_empty() {
                 match mount_iso(std::path::Path::new(&state.rescue_image)) {
                     Ok(Some(d)) => {
                         open_in_explorer(&format!("{d}\\"));
                         state.mounted_drive = Some(d.clone());
-                        state.files_status = format!("Mountet som {d} og åbnet i Stifinder.");
+                        state.files_status = format!("Mounted as {d} and opened in Explorer.");
                     }
-                    Ok(None) => state.files_status = "Mountet (intet drevbogstav).".into(),
-                    Err(e) => state.files_status = format!("Mount-fejl: {e}"),
+                    Ok(None) => state.files_status = "Mounted (no drive letter returned).".into(),
+                    Err(e) => state.files_status = format!("Mount error: {e}"),
                 }
             }
-            if ui.button("Afmontér").clicked() && !state.rescue_image.is_empty() {
+            if ui.button("Unmount").clicked() && !state.rescue_image.is_empty() {
                 match unmount_iso(std::path::Path::new(&state.rescue_image)) {
                     Ok(()) => {
                         state.mounted_drive = None;
-                        state.files_status = "ISO afmonteret.".into();
+                        state.files_status = "ISO unmounted.".into();
                     }
-                    Err(e) => state.files_status = format!("Afmontér-fejl: {e}"),
+                    Err(e) => state.files_status = format!("Unmount error: {e}"),
                 }
             }
-            if ui.button("Marker besk. Foto/Video").clicked() {
+            if ui.button("Select Damaged Media").clicked() {
                 if let Some(rep) = &state.loaded_report {
                     for (i, fh) in rep.files.iter().enumerate() {
                         state.selected_files[i] = fh.is_damaged()
@@ -160,7 +160,7 @@ pub fn render_files_tab(
                     }
                 }
             }
-            if ui.button("Udpak valgte / Foto+Video").clicked() {
+            if ui.button("Extract Media & Encrypted").clicked() {
                 if let Some(rep) = &state.loaded_report {
                     if let Some(out) = rfd::FileDialog::new().pick_folder() {
                         let img = PathBuf::from(&state.rescue_image);
@@ -176,18 +176,18 @@ pub fn render_files_tab(
                         );
                         state.files_status = match res {
                             Ok(s) => format!(
-                                "Udpakket {} intakte, {} delvise ({:.1} MiB) → {}",
+                                "Extracted {} intact, {} partial ({:.1} MiB) -> {}",
                                 s.intact_count,
                                 s.partial_count,
                                 s.bytes_written as f64 / (1024.0 * 1024.0),
                                 out.display()
                             ),
-                            Err(e) => format!("Udpaknings-fejl: {e}"),
+                            Err(e) => format!("Extraction error: {e}"),
                         };
                     }
                 }
             }
-            if ui.button("HTML Rapport").clicked() && !state.rescue_image.is_empty() {
+            if ui.button("HTML Report").clicked() && !state.rescue_image.is_empty() {
                 let img = PathBuf::from(&state.rescue_image);
                 let mp = PathBuf::from(&state.rescue_map);
                 let ss = guess_sector_size(&img);
@@ -206,7 +206,7 @@ pub fn render_files_tab(
                     .is_ok()
                     {
                         open_in_explorer(&hp.to_string_lossy());
-                        state.files_status = format!("Åbnede {}", hp.display());
+                        state.files_status = format!("Opened {}", hp.display());
                     }
                 }
             }
@@ -214,13 +214,13 @@ pub fn render_files_tab(
 
         ui.horizontal(|ui| {
             ui.label("Filter:");
-            ui.radio_value(&mut state.filter_mode, 0, "Beskadigede");
-            ui.radio_value(&mut state.filter_mode, 1, "Foto & Video");
-            ui.radio_value(&mut state.filter_mode, 2, "Alle");
-            ui.label("  Søg:");
+            ui.radio_value(&mut state.filter_mode, 0, "Damaged");
+            ui.radio_value(&mut state.filter_mode, 1, "Media & Crypto");
+            ui.radio_value(&mut state.filter_mode, 2, "All");
+            ui.label("  Search:");
             ui.add(egui::TextEdit::singleline(&mut state.search).desired_width(180.0));
             if ui
-                .button(egui::RichText::new("▶ KIRURGISK REDNING").color(p.accent).strong())
+                .button(egui::RichText::new("▶ SURGICAL RESCUE").color(p.accent).strong())
                 .clicked()
             {
                 if let Some(rep) = &state.loaded_report {
@@ -235,7 +235,7 @@ pub fn render_files_tab(
                         }
                     }
                     if ranges.is_empty() {
-                        state.files_status = "Vælg mindst én fil først!".into();
+                        state.files_status = "Select at least one file first!".into();
                     } else {
                         let img = PathBuf::from(&state.rescue_image);
                         let _ = unmount_iso(&img);
@@ -256,7 +256,7 @@ pub fn render_files_tab(
     ui.add_space(6.0);
     retro_frame(p).show(ui, |ui| {
         let Some(rep) = &state.loaded_report else {
-            ui.label("Vælg en .iso/.bin fil for at se indhold og skadestatus.");
+            ui.label("Select an .iso/.bin file to inspect contents and file health.");
             return;
         };
         let q = state.search.to_ascii_lowercase();
@@ -284,7 +284,7 @@ pub fn render_files_tab(
                     ui.colored_label(
                         col,
                         format!(
-                            "[{}] {:>6.2}%  mangler:{:>5}  {}",
+                            "[{}] {:>6.2}%  missing:{:>5}  {}",
                             fh.file.category.tag(),
                             fh.health_pct,
                             fh.missing_sectors,
@@ -301,11 +301,11 @@ pub fn render_files_tab(
 
 pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: Palette) {
     retro_frame(p).show(ui, |ui| {
-        ui.heading("FORENSIC FILE CARVER (redder foto/video uden filsystem)");
+        ui.heading("FORENSIC FILE CARVER (recovers media without a filesystem)");
         ui.horizontal(|ui| {
             ui.label("Image: ");
             ui.add(egui::TextEdit::singleline(&mut state.carve_image).desired_width(360.0));
-            if ui.button("Vælg...").clicked() {
+            if ui.button("Browse...").clicked() {
                 if let Some(f) = rfd::FileDialog::new()
                     .add_filter("Optical Image", &["iso", "bin"])
                     .pick_file()
@@ -317,7 +317,7 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
         ui.horizontal(|ui| {
             ui.label("Output:");
             ui.add(egui::TextEdit::singleline(&mut state.carve_out_dir).desired_width(360.0));
-            if ui.button("Mappe...").clicked() {
+            if ui.button("Folder...").clicked() {
                 if let Some(d) = rfd::FileDialog::new().pick_folder() {
                     state.carve_out_dir = d.to_string_lossy().to_string();
                 }
@@ -330,7 +330,7 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
                 let out = PathBuf::from(&state.carve_out_dir);
                 let status = state.carve_status.clone();
                 if let Ok(mut s) = status.lock() {
-                    *s = "Carver kører...".into();
+                    *s = "Carver running...".into();
                 }
                 thread::spawn(move || {
                     let ss = guess_sector_size(&img);
@@ -346,20 +346,20 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
                         },
                         |cur, tot| {
                             if let Ok(mut s) = status.lock() {
-                                *s = format!("Scanner sektor {cur}/{tot}...");
+                                *s = format!("Scanning sector {cur}/{tot}...");
                             }
                         },
                     );
                     if let Ok(mut s) = status.lock() {
                         *s = match res {
                             Ok(sum) => format!(
-                                "Færdig! Fundet {} filer ({} intakte, {} delvise) i {}",
+                                "Done! Found {} files ({} intact, {} partial) in {}",
                                 sum.files.len(),
                                 sum.intact_count,
                                 sum.partial_count,
                                 out.display()
                             ),
-                            Err(e) => format!("Carve-fejl: {e}"),
+                            Err(e) => format!("Carve error: {e}"),
                         };
                     }
                 });
@@ -372,11 +372,11 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
 
     ui.add_space(10.0);
     retro_frame(p).show(ui, |ui| {
-        ui.heading("MULTI-DREV MERGE (flet 2 dumps fra forskellige lasere)");
+        ui.heading("MULTI-DRIVE MERGE (combine 2 dumps from different lasers)");
         ui.horizontal(|ui| {
             ui.label("Dump 1:");
             ui.add(egui::TextEdit::singleline(&mut state.merge_in1).desired_width(360.0));
-            if ui.button("Vælg 1...").clicked() {
+            if ui.button("Select 1...").clicked() {
                 if let Some(f) = rfd::FileDialog::new().add_filter("Image", &["iso", "bin"]).pick_file() {
                     state.merge_in1 = f.to_string_lossy().to_string();
                 }
@@ -385,7 +385,7 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
         ui.horizontal(|ui| {
             ui.label("Dump 2:");
             ui.add(egui::TextEdit::singleline(&mut state.merge_in2).desired_width(360.0));
-            if ui.button("Vælg 2...").clicked() {
+            if ui.button("Select 2...").clicked() {
                 if let Some(f) = rfd::FileDialog::new().add_filter("Image", &["iso", "bin"]).pick_file() {
                     state.merge_in2 = f.to_string_lossy().to_string();
                 }
@@ -394,12 +394,12 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
         ui.horizontal(|ui| {
             ui.label("Master:");
             ui.add(egui::TextEdit::singleline(&mut state.merge_out).desired_width(360.0));
-            if ui.button("Gem som...").clicked() {
+            if ui.button("Save as...").clicked() {
                 if let Some(f) = rfd::FileDialog::new().add_filter("ISO", &["iso", "bin"]).save_file() {
                     state.merge_out = f.to_string_lossy().to_string();
                 }
             }
-            if ui.button("▶ FLET").clicked()
+            if ui.button("▶ MERGE").clicked()
                 && !state.merge_in1.is_empty()
                 && !state.merge_in2.is_empty()
                 && !state.merge_out.is_empty()
@@ -415,10 +415,10 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
                 let ss = guess_sector_size(&i1);
                 state.merge_status = match merge_images(&inputs, &out, &out_map, ss) {
                     Ok(s) => format!(
-                        "Flettet! +{} ekstra reddede sektorer (i alt {}/{}, mangler {}).",
+                        "Merged! +{} extra recovered sectors ({}/{} total, {} remaining).",
                         s.gained_sectors, s.merged_good, s.total_sectors, s.remaining_bad
                     ),
-                    Err(e) => format!("Merge-fejl: {e}"),
+                    Err(e) => format!("Merge error: {e}"),
                 };
             }
         });
@@ -430,22 +430,22 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
 
 pub fn render_batch_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, drive: &str, p: Palette) {
     retro_frame(p).show(ui, |ui| {
-        ui.heading("STAK / BATCH MODE (smid skiver i én efter én)");
-        ui.label("Auto-springer musik over, auto-navngiver foto/video, auto-resumer via fingerprint og auto-ejecter.");
+        ui.heading("STACK / BATCH MODE (feed discs one by one)");
+        ui.label("Auto-skips music discs, auto-names media/encrypted dumps, auto-resumes by fingerprint, and auto-ejects.");
         ui.horizontal(|ui| {
-            ui.label("Output-mappe:");
+            ui.label("Output folder:");
             ui.add(egui::TextEdit::singleline(&mut state.batch_out_dir).desired_width(360.0));
-            if ui.button("Vælg...").clicked() {
+            if ui.button("Browse...").clicked() {
                 if let Some(d) = rfd::FileDialog::new().pick_folder() {
                     state.batch_out_dir = d.to_string_lossy().to_string();
                 }
             }
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut state.batch_only_media, "Kun billeder & video");
-            ui.checkbox(&mut state.batch_fast, "Hurtig dump (--fast)");
+            ui.checkbox(&mut state.batch_only_media, "Photos, videos & encrypted only");
+            ui.checkbox(&mut state.batch_fast, "Fast dump (--fast)");
         });
-        if ui.button("▶ START BATCH I TERMINAL").clicked() && !state.batch_out_dir.is_empty() {
+        if ui.button("▶ START BATCH IN TERMINAL").clicked() && !state.batch_out_dir.is_empty() {
             if let Ok(exe) = std::env::current_exe() {
                 #[cfg(windows)]
                 use std::os::windows::process::CommandExt;
@@ -467,7 +467,7 @@ pub fn render_batch_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, drive: &s
                 #[cfg(not(windows))]
                 cmd.arg(args);
                 let _ = cmd.spawn();
-                state.batch_status = format!("Batch-vindue startet for {drive} → {}", state.batch_out_dir);
+                state.batch_status = format!("Batch window started for {drive} -> {}", state.batch_out_dir);
             }
         }
         if !state.batch_status.is_empty() {

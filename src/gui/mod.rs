@@ -118,7 +118,7 @@ impl DiscReaperApp {
             probe: None,
             probe_busy: false,
             probe_result_slot: Arc::new(Mutex::new(None)),
-            probe_status: "Klar. Tryk [PROBE SKIVE] for rå SCSI-analyse.".into(),
+            probe_status: "Ready. Click [PROBE DISC] for raw SCSI analysis.".into(),
             show_probe_files: false,
             probe_file_search: String::new(),
             existing_dump: None,
@@ -148,11 +148,11 @@ impl DiscReaperApp {
             return;
         }
         let Ok(dev) = normalize_drive_path(&self.selected_drive) else {
-            self.probe_status = "Ugyldigt drevbogstav.".into();
+            self.probe_status = "Invalid drive letter.".into();
             return;
         };
         self.probe_busy = true;
-        self.probe_status = format!("Prober {dev}... (SCSI / Media ID / ISO / entropi)");
+        self.probe_status = format!("Probing {dev}... (SCSI / Media ID / ISO / entropy)");
         let slot = self.probe_result_slot.clone();
         thread::spawn(move || {
             let res = (|| -> Result<ProbeResult, String> {
@@ -217,7 +217,7 @@ impl DiscReaperApp {
                 self.refresh_duplicate_check();
             }
             Err(e) => {
-                self.probe_status = format!("Probe fejlede: {e}");
+                self.probe_status = format!("Probe failed: {e}");
                 self.existing_dump = None;
             }
         }
@@ -245,7 +245,7 @@ impl DiscReaperApp {
 
     pub(super) fn start_dump(&mut self, override_target: Option<(PathBuf, PathBuf, Vec<(u64, u64)>)>) {
         if self.snapshot.as_ref().is_some_and(|s| !s.lock().unwrap().finished) {
-            self.probe_status = "En dump kører allerede!".into();
+            self.probe_status = "A dump is already running!".into();
             return;
         }
         let Ok(dev) = normalize_drive_path(&self.selected_drive) else {
@@ -254,13 +254,13 @@ impl DiscReaperApp {
         let transport = match SptiTransport::open(&dev) {
             Ok(t) => t,
             Err(e) => {
-                self.probe_status = format!("Åbn-fejl: {e}");
+                self.probe_status = format!("Open error: {e}");
                 return;
             }
         };
         let mut mmc = MmcDrive::new(transport);
         let Ok(info) = probe_disc(&mut mmc, None) else {
-            self.probe_status = "Kunne ikke probe skive før dump.".into();
+            self.probe_status = "Could not probe disc before dump.".into();
             return;
         };
         let ses = mmc.read_last_session_start().unwrap_or(0) as u64;
@@ -382,7 +382,7 @@ impl DiscReaperApp {
         let adv_slot = self.last_dump_advice.clone();
         let status_slot = self.post_dump_status.clone();
         if let Ok(mut s) = status_slot.lock() {
-            *s = "Analyserer resultat & bygger forslag til næste skridt...".into();
+            *s = "Analyzing results & building next-step suggestions...".into();
         }
         thread::spawn(move || {
             let ss = guess_sector_size(&img);
@@ -411,7 +411,7 @@ impl DiscReaperApp {
                     sha.as_deref(),
                 );
                 if let Ok(mut s) = status_slot.lock() {
-                    *s = format!("Rapport gemt: {}", hp.display());
+                    *s = format!("Report saved: {}", hp.display());
                 }
             } else if let Ok(mut s) = status_slot.lock() {
                 s.clear();
@@ -424,7 +424,7 @@ impl DiscReaperApp {
             if let Ok(t) = SptiTransport::open(&dev) {
                 let mut m = MmcDrive::new(t);
                 let _ = m.start_stop_unit(true);
-                self.probe_status = "Skuffe skubbet ud.".into();
+                self.probe_status = "Tray ejected.".into();
             }
         }
     }
@@ -452,10 +452,10 @@ impl eframe::App for DiscReaperApp {
             ui.horizontal(|ui| {
                 ui.colored_label(
                     p.accent,
-                    egui::RichText::new("■ DISCREAPER v0.4 // RAW SCSI LAB").strong().size(15.0),
+                    egui::RichText::new("■ DISCREAPER v0.6 // RAW SCSI LAB").strong().size(15.0),
                 );
                 ui.separator();
-                ui.label("DREV:");
+                ui.label("DRIVE:");
                 egui::ComboBox::from_id_salt("drv_sel")
                     .selected_text(&self.selected_drive)
                     .width(64.0)
@@ -480,8 +480,8 @@ impl eframe::App for DiscReaperApp {
                 if self.elevated {
                     ui.colored_label(p.good, "ADMIN ✓");
                 } else {
-                    ui.colored_label(p.warn, "⚠ IKKE ADMIN");
-                    if ui.button("Genstart som Admin").clicked() {
+                    ui.colored_label(p.warn, "⚠ NOT ADMIN");
+                    if ui.button("Restart as Admin").clicked() {
                         if relaunch_as_admin().is_ok() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
@@ -501,7 +501,7 @@ impl eframe::App for DiscReaperApp {
                         }
                     }
                     let bell = if self.cfg.beep_enabled { "🔔" } else { "🔕" };
-                    if ui.button(bell).on_hover_text("Lydsignal til/fra").clicked() {
+                    if ui.button(bell).on_hover_text("Toggle completion chime").clicked() {
                         self.cfg.beep_enabled = !self.cfg.beep_enabled;
                         self.cfg.save();
                     }
@@ -510,9 +510,9 @@ impl eframe::App for DiscReaperApp {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, ActiveTab::ProbeDump, "1. PROBE & DUMP");
                 ui.selectable_value(&mut self.tab, ActiveTab::Monitor, "2. LIVE MONITOR");
-                ui.selectable_value(&mut self.tab, ActiveTab::FilesRescue, "3. FILER & RESCUE");
+                ui.selectable_value(&mut self.tab, ActiveTab::FilesRescue, "3. FILES & RESCUE");
                 ui.selectable_value(&mut self.tab, ActiveTab::CarveMerge, "4. CARVE & MERGE");
-                ui.selectable_value(&mut self.tab, ActiveTab::Batch, "5. STAK / BATCH");
+                ui.selectable_value(&mut self.tab, ActiveTab::Batch, "5. STACK / BATCH");
                 ui.selectable_value(&mut self.tab, ActiveTab::DvdMp4, "6. DVD → MP4");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     draw_led(ui, "ACTIVITY", p.accent, running || self.probe_busy);
@@ -549,5 +549,5 @@ pub fn launch_gui() -> Result<()> {
         options,
         Box::new(|_cc| Ok(Box::new(DiscReaperApp::new()))),
     )
-    .map_err(|e| anyhow::anyhow!("GUI-fejl: {e}"))
+    .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }

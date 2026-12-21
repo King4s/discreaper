@@ -149,7 +149,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                         self.map.set_range(lba, 1, SectorState::NonTrimmed);
                         self.log(
                             LogLevel::Warn,
-                            format!("LBA {lba}: C2-fejl ({c2_errors} bits) — markeret til trim"),
+                            format!("LBA {lba}: C2 errors ({c2_errors} bits) - queued for trim"),
                         );
                     } else {
                         self.map.set_range(lba, read_len, SectorState::NonTrimmed);
@@ -162,7 +162,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                         if self.cfg.capacity_is_estimated && read_len == 1 && lba > 0 {
                             self.log(
                                 LogLevel::Warn,
-                                format!("LBA {lba} uden for disk — beskærer estimeret størrelse"),
+                                format!("LBA {lba} out of range - truncating estimated capacity"),
                             );
                             self.map.truncate_to(lba);
                             continue;
@@ -177,7 +177,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                         self.css_alerts += 1;
                         self.log(
                             LogLevel::Error,
-                            format!("CSS/CPPM beskyttet sektor ved LBA {lba}! [05/6F/03]"),
+                            format!("CSS/CPPM protected sector at LBA {lba}! [05/6F/03]"),
                         );
                     } else {
                         self.log_scsi_err(lba, &e);
@@ -217,7 +217,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 Err(e) if e.sense_class() == Some(SenseClass::LbaOutOfRange) => {
                     self.log(
                         LogLevel::Warn,
-                        format!("Fandt faktisk slut-LBA ved {lba} — beskærer kort"),
+                        format!("Found actual end LBA at {lba} - truncating map"),
                     );
                     self.map.truncate_to(lba);
                     return;
@@ -363,7 +363,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.consecutive_errors = 0;
                     self.write_image_chunk(lba, 1);
                     self.map.set_range(lba, 1, SectorState::Finished);
-                    self.log(LogLevel::Ok, format!("Scrape reddede LBA {lba}!"));
+                    self.log(LogLevel::Ok, format!("Scrape recovered LBA {lba}!"));
                 }
                 Ok(ReadResult::Good { c2_errors }) => {
                     self.consecutive_errors += 1;
@@ -372,7 +372,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.map.set_range(lba, 1, SectorState::Bad);
                     self.log(
                         LogLevel::Warn,
-                        format!("Scrape LBA {lba}: {c2_errors} C2-fejl → til Hammer"),
+                        format!("Scrape LBA {lba}: {c2_errors} C2 errors -> sent to Hammer"),
                     );
                     self.thermal_cooldown_if_needed();
                 }
@@ -412,7 +412,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.log(
                         LogLevel::Info,
                         format!(
-                            "Smart stop: {stale_passes} runder i træk uden nye reddede sektorer."
+                            "Smart stop: {stale_passes} consecutive passes with no newly recovered sectors."
                         ),
                     );
                     break;
@@ -430,7 +430,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                 }
             }
             if targets.is_empty() {
-                self.log(LogLevel::Ok, "Alle udvalgte dårlige sektorer reddet i Hammer!");
+                self.log(LogLevel::Ok, "All selected bad sectors recovered in Hammer!");
                 break;
             }
 
@@ -444,13 +444,13 @@ impl<T: ScsiTransport> RescueEngine<T> {
             self.log(
                 LogLevel::Info,
                 format!(
-                    "Hammer runde {pass}{} | retning={} | fart={}",
+                    "Hammer pass {pass}{} | dir={} | speed={}",
                     if self.cfg.infinite {
-                        " (∞)".into()
+                        " (inf)".into()
                     } else {
                         format!("/{}", self.cfg.retries)
                     },
-                    if self.reverse { "BAGLÆNS" } else { "FORLÆNS" },
+                    if self.reverse { "REVERSE" } else { "FORWARD" },
                     format_speed_label(spd)
                 ),
             );
@@ -527,7 +527,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                         self.log(
                             LogLevel::Ok,
                             format!(
-                                "HAMMER REDNING! LBA {lba} (runde {pass}) ved {} (gemt som sweet-spot)",
+                                "HAMMER RECOVERY! LBA {lba} (pass {pass}) at {} (saved as sweet-spot)",
                                 format_speed_label(spd)
                             ),
                         );
@@ -558,7 +558,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                     self.log(
                         LogLevel::Ok,
                         format!(
-                            "HAMMER C2-REN! LBA {lba} ved {} (gemt som sweet-spot)",
+                            "HAMMER C2-CLEAN! LBA {lba} at {} (saved as sweet-spot)",
                             format_speed_label(spd)
                         ),
                     );
@@ -589,7 +589,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
             self.log(
                 LogLevel::Ok,
                 format!(
-                    "HAMMER EDC-VERIFICERET! LBA {lba} rekonstrueret 100% ren via majority-vote + CRC-32"
+                    "HAMMER EDC-VERIFIED! LBA {lba} reconstructed 100% clean via majority-vote + CRC-32"
                 ),
             );
             return true;
@@ -598,7 +598,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
         self.log(
             LogLevel::Warn,
             format!(
-                "LBA {lba}: C2 majority vote ({} samples, bedste={} C2-bits) — skrevet, holdes som '-'",
+                "LBA {lba}: C2 majority vote ({} samples, best={} C2 bits) - written, kept as '-'",
                 samples.len(),
                 samples[0].0
             ),
@@ -639,7 +639,7 @@ impl<T: ScsiTransport> RescueEngine<T> {
                             self.salvage_writes += 1;
                             self.log(
                                 LogLevel::Warn,
-                                format!("RAW salvage skrev best-effort 2048B for LBA {lba} (beholdes '-')"),
+                                format!("RAW salvage wrote best-effort 2048B for LBA {lba} (kept as '-')"),
                             );
                         }
                     }

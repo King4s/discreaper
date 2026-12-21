@@ -34,13 +34,13 @@ pub fn render_monitor_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Palette
                 ),
             );
             ui.horizontal(|ui| {
-                ui.colored_label(p.good, format!("+God: {}", s.stats.finished));
-                ui.colored_label(p.err, format!(" -Dårlig: {}", s.stats.bad));
-                ui.colored_label(p.muted, format!(" ?Uprøvet: {}", s.stats.untried));
+                ui.colored_label(p.good, format!("+Good: {}", s.stats.finished));
+                ui.colored_label(p.err, format!(" -Bad: {}", s.stats.bad));
+                ui.colored_label(p.muted, format!(" ?Untried: {}", s.stats.untried));
                 ui.colored_label(p.trim, format!(" *Trim: {}", s.stats.non_trimmed));
                 ui.colored_label(p.scrape, format!(" /Scrape: {}", s.stats.non_scraped));
                 ui.label(format!(
-                    " | Runde: {} | C2: {} | RST: {} | Tid: {}",
+                    " | Pass: {} | C2: {} | RST: {} | Time: {}",
                     s.pass_count,
                     s.c2_error_sectors,
                     s.usb_resets,
@@ -48,7 +48,7 @@ pub fn render_monitor_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Palette
                 ));
             });
         } else {
-            ui.label("Ingen dump startet endnu.");
+            ui.label("No dump started yet.");
         }
     });
 
@@ -69,7 +69,7 @@ pub fn render_monitor_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Palette
                 .show(ui, |ui| {
                     ui.colored_label(
                         border_col,
-                        egui::RichText::new(format!("🧭 NÆSTE SKRIDT — {}", adv.headline))
+                        egui::RichText::new(format!("🧭 NEXT STEP — {}", adv.headline))
                             .strong()
                             .size(14.0),
                     );
@@ -99,29 +99,29 @@ pub fn render_monitor_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Palette
     ui.columns(2, |cols| {
         retro_frame(p).show(&mut cols[0], |ui| {
             ui.horizontal(|ui| {
-                ui.strong("OPTISK SKIVEKORT");
+                ui.strong("OPTICAL DISC MAP");
                 ui.checkbox(&mut app.matrix_mode, "2D Matrix");
             });
             draw_disc_visualizer(ui, snap.as_ref(), p, app.matrix_mode, now);
         });
         retro_frame(p).show(&mut cols[1], |ui| {
-            ui.strong("KONTROL-DECK");
+            ui.strong("CONTROL DECK");
             ui.horizontal_wrapped(|ui| {
                 if let Some(tx) = &app.cmd_tx {
                     if ui.button("Pause").clicked() { let _ = tx.send(EngineCommand::PauseToggle); }
-                    if ui.button("Hastighed").clicked() { let _ = tx.send(EngineCommand::CycleSpeed); }
-                    if ui.button("Retning").clicked() { let _ = tx.send(EngineCommand::FlipDirection); }
-                    if ui.button("Næste fase").clicked() { let _ = tx.send(EngineCommand::NextPhase); }
+                    if ui.button("Speed").clicked() { let _ = tx.send(EngineCommand::CycleSpeed); }
+                    if ui.button("Direction").clicked() { let _ = tx.send(EngineCommand::FlipDirection); }
+                    if ui.button("Next phase").clicked() { let _ = tx.send(EngineCommand::NextPhase); }
                     if ui.button("Re-Seek").clicked() { let _ = tx.send(EngineCommand::ForceReseek); }
-                    if ui.button("Kalibrer laser").clicked() { let _ = tx.send(EngineCommand::RecalibrateLaser); }
+                    if ui.button("Calibrate laser").clicked() { let _ = tx.send(EngineCommand::RecalibrateLaser); }
                     if ui.button("Eject").clicked() { let _ = tx.send(EngineCommand::EjectToggle); }
-                    if ui.button(egui::RichText::new("Gem & Stop").color(p.err)).clicked() {
+                    if ui.button(egui::RichText::new("Save & Stop").color(p.err)).clicked() {
                         let _ = tx.send(EngineCommand::Quit);
                     }
                 }
             });
             ui.separator();
-            ui.strong("SCSI SENSE KONSOL");
+            ui.strong("SCSI SENSE CONSOLE");
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .max_height(260.0)
@@ -177,14 +177,14 @@ fn execute_suggested_action(app: &mut DiscReaperApp, kind: ActionKind) {
                             Ok(s) => {
                                 open_in_explorer(&out.to_string_lossy());
                                 format!(
-                                    "Udpakket {} intakte, {} delvise ({:.1} MiB) → {}",
+                                    "Extracted {} intact, {} partial ({:.1} MiB) → {}",
                                     s.intact_count,
                                     s.partial_count,
                                     s.bytes_written as f64 / (1024.0 * 1024.0),
                                     out.display()
                                 )
                             }
-                            Err(e) => format!("Udpaknings-fejl: {e}"),
+                            Err(e) => format!("Extraction error: {e}"),
                         };
                     }
                 }
@@ -199,10 +199,10 @@ fn execute_suggested_action(app: &mut DiscReaperApp, kind: ActionKind) {
                 *st = match mount_iso(&img) {
                     Ok(Some(d)) => {
                         open_in_explorer(&format!("{d}\\"));
-                        format!("Mountet som {d} og åbnet i Stifinder.")
+                        format!("Mounted as {d} and opened in Explorer.")
                     }
-                    Ok(None) => "ISO mountet.".into(),
-                    Err(e) => format!("Mount-fejl: {e}"),
+                    Ok(None) => "ISO mounted.".into(),
+                    Err(e) => format!("Mount error: {e}"),
                 };
             }
         }
@@ -234,7 +234,7 @@ fn execute_suggested_action(app: &mut DiscReaperApp, kind: ActionKind) {
             app.eject_selected();
             app.probe = None;
             app.existing_dump = None;
-            app.probe_status = "Indsæt næste skive og tryk [PROBE SKIVE].".into();
+            app.probe_status = "Insert the next disc and press [PROBE DISC].".into();
             app.tab = ActiveTab::ProbeDump;
         }
     }
