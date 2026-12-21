@@ -1,6 +1,6 @@
 [package]
 name = "discreaper"
-version = "0.1.0"
+version = "0.6.0"
 edition = "2021"
 description = "Hardcore Windows raw SCSI/SPTI direct-read CD/DVD recovery tool with live TUI and ddrescue mapfiles"
 
