@@ -5,6 +5,7 @@ mod cd_ecc;
 mod cli_output;
 mod commands;
 mod config;
+mod date_detect;
 mod disc;
 mod dvd_convert;
 mod engine;
@@ -236,13 +237,16 @@ enum Commands {
         date: Option<String>,
     },
 
-    /// Stamp existing videos (MP4/MOV/MKV creation_time) and images (EXIF + file date)
+    /// Auto-detect and stamp historical dates on videos (creation_time) and images (EXIF + file date)
     SetDate {
         /// File or directory (e.g. D:\Restore)
         path: PathBuf,
-        /// Date/time (e.g. 2009-08-10 or "2009-08-10 14:30")
+        /// Manual date override (e.g. 2009-08-10). Omit to AUTO-DETECT dates automatically!
         #[arg(short, long)]
-        date: String,
+        date: Option<String>,
+        /// Optional optical drive (e.g. E:) or .iso/.bin file to read the original disc date from
+        #[arg(long)]
+        from_disc: Option<String>,
         /// Overwrite existing EXIF dates on JPEGs
         #[arg(long)]
         overwrite_exif: bool,
@@ -473,8 +477,9 @@ fn main() -> Result<()> {
         Commands::SetDate {
             path,
             date,
+            from_disc,
             overwrite_exif,
-        } => cmd_set_date(path, date, overwrite_exif),
+        } => cmd_set_date(path, date, from_disc, overwrite_exif),
         Commands::Batch {
             drive,
             out_dir,

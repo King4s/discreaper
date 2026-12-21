@@ -4,9 +4,12 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::date_detect::detect_file_internal_date;
 use crate::fs_probe::{FileCategory, ImageSectorReader, SectorReader, SECTOR_2048};
 use crate::report::DamageReport;
-use crate::timestamp::{inject_jpeg_exif_if_missing, set_file_timestamps};
+use crate::timestamp::{
+    inject_jpeg_exif_if_missing, set_file_timestamps, stamp_video_creation_time,
+};
 
 #[derive(Debug, Clone)]
 pub struct ExtractOptions {
@@ -120,7 +123,11 @@ pub fn extract_files(
         }
 
         drop(dst);
-        if let Some(ts) = fh.file.timestamp.or(report.scan.creation_timestamp) {
+        let internal_ts = detect_file_internal_date(&dst_path).map(|d| d.timestamp);
+        if let Some(ts) = internal_ts
+            .or(fh.file.timestamp)
+            .or(report.scan.creation_timestamp)
+        {
             let ext = dst_path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -128,8 +135,13 @@ pub fn extract_files(
                 .unwrap_or_default();
             if matches!(ext.as_str(), "jpg" | "jpeg") {
                 let _ = inject_jpeg_exif_if_missing(&dst_path, ts, false);
+                let _ = set_file_timestamps(&dst_path, ts);
+            } else if matches!(ext.as_str(), "mp4" | "mov" | "m4v" | "mkv") && internal_ts.is_none()
+            {
+                let _ = stamp_video_creation_time(&dst_path, ts);
+            } else {
+                let _ = set_file_timestamps(&dst_path, ts);
             }
-            let _ = set_file_timestamps(&dst_path, ts);
         }
 
         if fh.is_damaged() {

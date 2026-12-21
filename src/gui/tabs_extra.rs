@@ -352,13 +352,21 @@ pub fn render_carve_merge_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, p: 
                     );
                     if let Ok(mut s) = status.lock() {
                         *s = match res {
-                            Ok(sum) => format!(
-                                "Done! Found {} files ({} intact, {} partial) in {}",
-                                sum.files.len(),
-                                sum.intact_count,
-                                sum.partial_count,
-                                out.display()
-                            ),
+                            Ok(sum) => {
+                                let note = sum
+                                    .disc_date_note
+                                    .as_deref()
+                                    .map(|n| format!(", disc date: {n}"))
+                                    .unwrap_or_default();
+                                format!(
+                                    "Done! Found {} files ({} intact, {} partial, {} auto-dated{note}) in {}",
+                                    sum.files.len(),
+                                    sum.intact_count,
+                                    sum.partial_count,
+                                    sum.dates_applied,
+                                    out.display()
+                                )
+                            }
                             Err(e) => format!("Carve error: {e}"),
                         };
                     }

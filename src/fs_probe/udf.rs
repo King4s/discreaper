@@ -26,6 +26,7 @@ pub fn scan_udf<R: SectorReader>(reader: &mut R, max_dir_sectors: usize) -> Opti
 
     let mut part_start: Option<u64> = None;
     let mut volume_label = String::new();
+    let mut vol_ts: Option<FileTimestamp> = None;
     let mut fsd_ad: Option<LongAd> = None;
 
     for off in 0..vds_sectors {
@@ -33,6 +34,12 @@ pub fn scan_udf<R: SectorReader>(reader: &mut R, max_dir_sectors: usize) -> Opti
             continue;
         }
         match tag_id(&sec) {
+            1 => {
+                // Primary Volume Descriptor (Tag 1): RecordingDateAndTime at offset 376 (12 B)
+                if vol_ts.is_none() && sec.len() >= 388 {
+                    vol_ts = parse_udf_ts(&sec[376..388]);
+                }
+            }
             5 => {
                 // Partition Descriptor (Tag 5): partition starting location at offset 188
                 if sec.len() >= 196 {
@@ -60,11 +67,17 @@ pub fn scan_udf<R: SectorReader>(reader: &mut R, max_dir_sectors: usize) -> Opti
         return None;
     }
 
+    if vol_ts.is_none() {
+        vol_ts = parse_udf_ts(&sec[16..28]);
+    }
+
     // File Set Descriptor (Tag 256): Root Directory ICB long_ad at offset 400
     let root_icb = parse_long_ad(&sec[400..416]);
     let mut scan = ContentScan {
         filesystem: "UDF".into(),
         volume_label,
+        creation_date: vol_ts.map(|t| t.to_date_str()),
+        creation_timestamp: vol_ts,
         ..Default::default()
     };
 
@@ -119,6 +132,13 @@ pub fn scan_udf<R: SectorReader>(reader: &mut R, max_dir_sectors: usize) -> Opti
             &mut queue,
             &mut scan,
         );
+    }
+
+    if scan.creation_timestamp.is_none() {
+        if let Some(earliest) = scan.files.iter().filter_map(|f| f.timestamp).min() {
+            scan.creation_timestamp = Some(earliest);
+            scan.creation_date = Some(earliest.to_date_str());
+        }
     }
 
     Some(scan)
@@ -268,7 +288,7 @@ fn parse_fids<R: SectorReader>(
     }
 }
 
-fn parse_udf_ts(buf: &[u8]) -> Option<FileTimestamp> {
+pub(crate) fn parse_udf_ts(buf: &[u8]) -> Option<FileTimestamp> {
     if buf.len() < 12 {
         return None;
     }
@@ -294,7 +314,7 @@ fn parse_udf_ts(buf: &[u8]) -> Option<FileTimestamp> {
     ts.is_valid().then_some(ts)
 }
 
-fn tag_id(buf: &[u8]) -> u16 {
+pub(crate) fn tag_id(buf: &[u8]) -> u16 {
     if buf.len() < 2 {
         0
     } else {
@@ -369,21 +389,27 @@ mod tests {
         let mut secs = vec![[0u8; SECTOR_2048]; 300];
         // VRS NSR02 at LBA 17
         secs[17][1..6].copy_from_slice(b"NSR02");
-        // AVDP (Tag 2) at LBA 256 -> Main VDS at LBA 32 (length 4096)
+        // AVDP (Tag 2) at LBA 256 -> Main VDS at LBA 32 (length 6144)
         secs[256][0..2].copy_from_slice(&2u16.to_le_bytes());
-        secs[256][16..20].copy_from_slice(&4096u32.to_le_bytes());
+        secs[256][16..20].copy_from_slice(&6144u32.to_le_bytes());
         secs[256][20..24].copy_from_slice(&32u32.to_le_bytes());
 
-        // Partition Descriptor (Tag 5) at LBA 32 -> part_start = 100
-        secs[32][0..2].copy_from_slice(&5u16.to_le_bytes());
-        secs[32][188..192].copy_from_slice(&100u32.to_le_bytes());
-        // Logical Volume Descriptor (Tag 6) at LBA 33 -> label "SOMMER", FSD at lbn 0
-        secs[33][0..2].copy_from_slice(&6u16.to_le_bytes());
+        // Primary Volume Descriptor (Tag 1) at LBA 32 -> RecordingDateAndTime at offset 376 (2009-08-14 10:30:00)
+        secs[32][0..2].copy_from_slice(&1u16.to_le_bytes());
+        secs[32][376..378].copy_from_slice(&0x1000u16.to_le_bytes()); // local time, tz=0
+        secs[32][378..380].copy_from_slice(&2009u16.to_le_bytes());
+        secs[32][380..385].copy_from_slice(&[8, 14, 10, 30, 0]);
+
+        // Partition Descriptor (Tag 5) at LBA 33 -> part_start = 100
+        secs[33][0..2].copy_from_slice(&5u16.to_le_bytes());
+        secs[33][188..192].copy_from_slice(&100u32.to_le_bytes());
+        // Logical Volume Descriptor (Tag 6) at LBA 34 -> label "SOMMER", FSD at lbn 0
+        secs[34][0..2].copy_from_slice(&6u16.to_le_bytes());
         let label = [8u8, b'S', b'O', b'M', b'M', b'E', b'R'];
-        secs[33][84..84 + label.len()].copy_from_slice(&label);
-        secs[33][211] = label.len() as u8;
-        secs[33][248..252].copy_from_slice(&2048u32.to_le_bytes());
-        secs[33][252..256].copy_from_slice(&0u32.to_le_bytes()); // lbn 0
+        secs[34][84..84 + label.len()].copy_from_slice(&label);
+        secs[34][211] = label.len() as u8;
+        secs[34][248..252].copy_from_slice(&2048u32.to_le_bytes());
+        secs[34][252..256].copy_from_slice(&0u32.to_le_bytes()); // lbn 0
 
         // FSD (Tag 256) at LBA 100 -> Root ICB at lbn 1
         secs[100][0..2].copy_from_slice(&256u16.to_le_bytes());
@@ -414,6 +440,8 @@ mod tests {
         let mut mem = Mem(secs);
         let scan = scan_udf(&mut mem, 32).expect("UDF scan ok");
         assert_eq!(scan.volume_label, "SOMMER");
+        assert_eq!(scan.creation_date.as_deref(), Some("2009-08-14"));
+        assert_eq!(scan.creation_timestamp.map(|t| t.year), Some(2009));
         assert_eq!(scan.files.len(), 1);
         assert_eq!(scan.files[0].path, "CLIP.MP4");
         assert_eq!(scan.files[0].extents, vec![(150, 2)]);

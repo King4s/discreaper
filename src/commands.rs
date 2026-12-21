@@ -512,16 +512,27 @@ pub fn cmd_carve(image: PathBuf, out_dir: PathBuf, map: Option<PathBuf>, sector_
             }
         },
     )?;
+    let note = sum
+        .disc_date_note
+        .as_deref()
+        .map(|n| format!(", disc date: {n}"))
+        .unwrap_or_default();
     println!(
-        "Done! Found {} files ({} intact, {} partial) in {}",
+        "Done! Found {} files ({} intact, {} partial, {} auto-dated{note}) in {}",
         sum.files.len(),
         sum.intact_count,
         sum.partial_count,
+        sum.dates_applied,
         out_dir.display()
     );
     for f in sum.files.iter().take(20) {
+        let dt = match (f.detected_date, f.date_source.as_deref()) {
+            (Some(d), Some(src)) => format!(" [{} • {src}]", d.to_date_str()),
+            (Some(d), None) => format!(" [{}]", d.to_date_str()),
+            _ => String::new(),
+        };
         println!(
-            "  [{}] LBA {:>7}  {:>9} B  {}",
+            "  [{}] LBA {:>7}  {:>9} B{dt}  {}",
             f.kind,
             f.start_lba,
             f.size_bytes,
@@ -610,8 +621,12 @@ pub fn cmd_to_mp4(
     for (i, t) in titles.iter().enumerate() {
         let out_file = output_dir.join(format!("{label}_{}.{}", t.id, preset.ext()));
         let mb = t.total_bytes as f64 / (1024.0 * 1024.0);
-        let eff = override_ts.or(t.timestamp);
-        let dt_lbl = eff.map(|d| d.to_date_str()).unwrap_or_else(|| "no date".into());
+        let dt_lbl = match (override_ts, t.timestamp, t.date_source.as_deref()) {
+            (Some(d), _, _) => format!("{} (manual)", d.to_date_str()),
+            (None, Some(d), Some(src)) => format!("{} ({src})", d.to_date_str()),
+            (None, Some(d), None) => d.to_date_str(),
+            (None, None, _) => "none found".into(),
+        };
         println!(
             "\n[{}/{}] {} ({mb:.1} MiB, {} parts, date: {dt_lbl}) -> {}",
             i + 1,
@@ -636,19 +651,49 @@ pub fn cmd_to_mp4(
     Ok(())
 }
 
-pub fn cmd_set_date(path: PathBuf, date: String, overwrite_exif: bool) -> Result<()> {
-    let ts = crate::timestamp::FileTimestamp::parse_user_date(&date)?;
+pub fn cmd_set_date(
+    path: PathBuf,
+    date: Option<String>,
+    from_disc: Option<String>,
+    overwrite_exif: bool,
+) -> Result<()> {
+    let manual_ts = match date {
+        Some(raw) if !raw.trim().is_empty() => {
+            Some(crate::timestamp::FileTimestamp::parse_user_date(&raw)?)
+        }
+        _ => None,
+    };
+    if let Some(ts) = manual_ts {
+        println!(
+            "Stamping {} with {} (manual, UTC: {})...",
+            path.display(),
+            ts.to_date_str(),
+            ts.to_iso8601_utc()
+        );
+    } else if let Some(ref src) = from_disc {
+        println!("Auto-detecting dates for {} (disc/ISO source: {src})...", path.display());
+    } else {
+        println!("Auto-detecting dates for {}...", path.display());
+    }
+    let sum = crate::date_detect::auto_stamp_path_dates(
+        &path,
+        manual_ts,
+        from_disc.as_deref(),
+        overwrite_exif,
+    )?;
     println!(
-        "Stamping {} with {} (UTC: {})...",
-        path.display(),
-        ts.to_date_str(),
-        ts.to_iso8601_utc()
+        "Done! {} files stamped ({} videos creation_time, {} JPEGs EXIF), {} unresolved.",
+        sum.stamped_files, sum.videos_stamped, sum.jpegs_exif_added, sum.unresolved_files
     );
-    let sum = crate::timestamp::stamp_path_dates(&path, ts, overwrite_exif)?;
-    println!(
-        "Done! {} videos stamped (creation_time), {} JPEGs updated with EXIF, {} files touched.",
-        sum.videos_stamped, sum.jpegs_exif_added, sum.files_touched
-    );
+    if !sum.sources_used.is_empty() {
+        println!("  Sources: {}", sum.sources_used.join(", "));
+    }
+    if sum.unresolved_files > 0 {
+        println!(
+            "  Tip: {} file(s) had no embedded date — retry with --from-disc E: (or disc.iso) or --date YYYY-MM-DD.",
+            sum.unresolved_files
+        );
+    }
     for err in &sum.errors {
         eprintln!("  ! {err}");
     }

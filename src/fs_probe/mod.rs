@@ -260,10 +260,18 @@ pub fn scan_content<R: SectorReader>(
     };
 
     let mut scan = match (iso_res, udf_res) {
-        (Some(iso), Some(udf)) => {
+        (Some(mut iso), Some(mut udf)) => {
             if udf.files.len() >= iso.files.len() && !udf.files.is_empty() {
+                if udf.creation_timestamp.is_none() {
+                    udf.creation_timestamp = iso.creation_timestamp;
+                    udf.creation_date = iso.creation_date.clone();
+                }
                 udf
             } else {
+                if iso.creation_timestamp.is_none() {
+                    iso.creation_timestamp = udf.creation_timestamp;
+                    iso.creation_date = udf.creation_date.clone();
+                }
                 iso
             }
         }

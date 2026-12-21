@@ -530,7 +530,13 @@ impl eframe::App for DiscReaperApp {
             }
             ActiveTab::CarveMerge => render_carve_merge_tab(ui, &mut self.extra, p),
             ActiveTab::Batch => render_batch_tab(ui, &mut self.extra, &self.selected_drive, p),
-            ActiveTab::DvdMp4 => render_dvd_tab(ui, &mut self.dvd_tab, self.cfg.beep_enabled, p),
+            ActiveTab::DvdMp4 => render_dvd_tab(
+                ui,
+                &mut self.dvd_tab,
+                &self.selected_drive,
+                self.cfg.beep_enabled,
+                p,
+            ),
         });
     }
 }

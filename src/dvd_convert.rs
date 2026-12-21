@@ -6,6 +6,10 @@ use std::process::{Command, Stdio};
 
 use anyhow::{anyhow, Context, Result};
 
+use crate::date_detect::{
+    detect_bytes_date, detect_date_from_name, detect_file_internal_date,
+    detect_folder_fallback_date, index_image_dates, is_historical_mtime,
+};
 use crate::fs_probe::{scan_content, ImageSectorReader, SectorReader, SECTOR_2048};
 use crate::timestamp::{set_file_timestamps, FileTimestamp};
 
@@ -53,6 +57,7 @@ pub struct TitleSet {
     #[allow(dead_code)]
     pub is_menu: bool,
     pub timestamp: Option<FileTimestamp>,
+    pub date_source: Option<String>,
     pub source: TitleSource,
 }
 
@@ -89,7 +94,35 @@ pub fn discover_titles(input: &Path, include_menus: bool) -> Result<(String, Vec
             .and_then(|n| n.to_str())
             .map(sanitize_name)
             .unwrap_or_else(|| "DVD".into());
-        let titles = group_host_titles(raw, include_menus);
+        let mut titles = group_host_titles(raw, include_menus);
+        let folder_fb = detect_folder_fallback_date(input);
+        for t in &mut titles {
+            let mut found = None;
+            if let TitleSource::HostFiles(paths) = &t.source {
+                if let Some(first) = paths.first() {
+                    found = detect_file_internal_date(first).or_else(|| {
+                        first
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .and_then(detect_date_from_name)
+                    });
+                }
+            }
+            if found.is_none() {
+                found = detect_date_from_name(&t.display_name)
+                    .or_else(|| folder_fb.clone());
+            }
+            if let Some(det) = found {
+                t.timestamp = Some(det.timestamp);
+                t.date_source = Some(det.source);
+            } else if let Some(ts) = t.timestamp.filter(|&m| is_historical_mtime(m)) {
+                t.timestamp = Some(ts);
+                t.date_source = Some("file date".into());
+            } else {
+                t.timestamp = None;
+                t.date_source = None;
+            }
+        }
         Ok((label, titles))
     } else {
         let ss = if input
@@ -104,6 +137,7 @@ pub fn discover_titles(input: &Path, include_menus: bool) -> Result<(String, Vec
         let mut reader = ImageSectorReader::open(input, ss)
             .with_context(|| format!("Could not open image {}", input.display()))?;
         let scan = scan_content(&mut reader, 0, &[], 512);
+        let date_index = index_image_dates(input, ss);
         let label = if !scan.volume_label.trim().is_empty() {
             sanitize_name(&scan.volume_label)
         } else {
@@ -113,12 +147,43 @@ pub fn discover_titles(input: &Path, include_menus: bool) -> Result<(String, Vec
                 .map(sanitize_name)
                 .unwrap_or_else(|| "DVD".into())
         };
+        let fs_label = if scan.filesystem.is_empty() {
+            "disc".to_string()
+        } else {
+            scan.filesystem.clone()
+        };
         let entries: Vec<(String, u64, Vec<(u64, u64)>, Option<FileTimestamp>)> = scan
             .files
             .into_iter()
             .map(|f| (f.path, f.size_bytes, f.extents, f.timestamp.or(scan.creation_timestamp)))
             .collect();
-        let titles = group_iso_titles(entries, include_menus);
+        let mut titles = group_iso_titles(entries, include_menus);
+        let mut sec_buf = [0u8; SECTOR_2048];
+        for t in &mut titles {
+            // Check first 512 KiB of the title VOB for camcorder shooting date (MDPM / NAV)
+            let mut cam_det = None;
+            if let TitleSource::IsoExtents(exts) = &t.source {
+                if let Some(&(start_lba, cnt, _)) = exts.first() {
+                    let probe_secs = cnt.min(256);
+                    let mut head = Vec::with_capacity(probe_secs as usize * SECTOR_2048);
+                    for off in 0..probe_secs {
+                        if reader.read_sector_2048(start_lba + off, &mut sec_buf).is_ok() {
+                            head.extend_from_slice(&sec_buf);
+                        }
+                    }
+                    cam_det = detect_bytes_date(&head, "vob");
+                }
+            }
+            if let Some(det) = cam_det {
+                t.timestamp = Some(det.timestamp);
+                t.date_source = Some(det.source);
+            } else if t.timestamp.is_some() {
+                t.date_source = Some(fs_label.clone());
+            } else if let Some(det) = date_index.volume_date.clone() {
+                t.timestamp = Some(det.timestamp);
+                t.date_source = Some(det.source);
+            }
+        }
         Ok((label, titles))
     }
 }
@@ -280,6 +345,7 @@ pub fn group_iso_titles(
             total_bytes,
             is_menu,
             timestamp: best_ts,
+            date_source: None,
             source: TitleSource::IsoExtents(flat_exts),
         });
     }
@@ -322,6 +388,7 @@ fn group_host_titles(
             total_bytes,
             is_menu,
             timestamp: best_ts,
+            date_source: None,
             source: TitleSource::HostFiles(host_files),
         });
     }

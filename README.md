@@ -93,7 +93,12 @@ cargo build --release
 .\target\release\discreaper.exe to-mp4 family_dvd.iso -o D:\Movies --preset smooth50
 .\target\release\discreaper.exe to-mp4 family_dvd.iso -o D:\Movies --preset lossless-mkv
 
-# Stamp existing videos & photos for Google Photos / iCloud
+# Auto-detect & stamp existing videos & photos for Google Photos / iCloud
+# (searches EXIF, PNG tIME, AVI IDIT, MP4/MOV mvhd, camcorder MDPM, IFO, filenames, ffprobe, and sibling ISOs)
+.\target\release\discreaper.exe set-date D:\Restore
+# Or pull the original burn date straight from an inserted disc or ISO:
+.\target\release\discreaper.exe set-date D:\Restore --from-disc E:
+# Manual override if a recording has no surviving date anywhere:
 .\target\release\discreaper.exe set-date D:\Restore --date 2009-08-10
 
 # Generate interactive HTML report + SHA-256

@@ -4,8 +4,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::date_detect::{
+    detect_bytes_date, detect_file_internal_date, index_image_dates, DetectedDate, ImageDateIndex,
+};
 use crate::disc::extract_cd_user_data_2048;
 use crate::mapfile::SectorMap;
+use crate::timestamp::{
+    inject_jpeg_exif_if_missing, set_file_timestamps, stamp_video_creation_time, FileTimestamp,
+};
 
 const SEC: usize = 2048;
 const MAX_JPEG: usize = 25 * 1024 * 1024;
@@ -29,6 +35,8 @@ pub struct CarvedFile {
     pub start_lba: u64,
     pub size_bytes: u64,
     pub intact: bool,
+    pub detected_date: Option<FileTimestamp>,
+    pub date_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -37,6 +45,8 @@ pub struct CarveSummary {
     pub sectors_scanned: u64,
     pub intact_count: usize,
     pub partial_count: usize,
+    pub dates_applied: usize,
+    pub disc_date_note: Option<String>,
 }
 
 /// Scans raw logical 2048-byte sectors looking for photo & video file signatures
@@ -62,7 +72,14 @@ pub fn carve_image(
     let mut file = File::open(image_path)?;
     let mut raw = vec![0u8; ss as usize];
     let mut sec = [0u8; SEC];
-    let mut summary = CarveSummary::default();
+    let date_index = index_image_dates(image_path, ss);
+    let mut summary = CarveSummary {
+        disc_date_note: date_index
+            .volume_date
+            .as_ref()
+            .map(|d| format!("{} ({})", d.timestamp.to_date_str(), d.source)),
+        ..Default::default()
+    };
     let mut lba = 0u64;
     let mut file_idx = 0usize;
 
@@ -83,6 +100,7 @@ pub fn carve_image(
             ss,
             &sec,
             map,
+            &date_index,
             &intact_dir,
             &partial_dir,
             &mut file_idx,
@@ -93,6 +111,9 @@ pub fn carve_image(
                 summary.intact_count += 1;
             } else {
                 summary.partial_count += 1;
+            }
+            if carved.detected_date.is_some() {
+                summary.dates_applied += 1;
             }
             summary.files.push(carved);
             lba += advance_sectors.max(1);
@@ -137,6 +158,40 @@ fn is_range_intact(map: Option<&SectorMap>, start_lba: u64, sectors: u64) -> boo
     st.total > 0 && st.finished == st.total
 }
 
+fn apply_carved_date(
+    path: &Path,
+    kind: &str,
+    lba: u64,
+    inline_bytes: Option<&[u8]>,
+    date_index: &ImageDateIndex,
+) -> Option<DetectedDate> {
+    let ext = match kind {
+        "JPEG" => "jpg",
+        "PNG" => "png",
+        "AVI" => "avi",
+        "MP4" => "mp4",
+        "MOV" => "mov",
+        "MPEG" => "mpg",
+        "CR2" => "cr2",
+        "TIFF" => "tif",
+        _ => "",
+    };
+    let det = inline_bytes
+        .and_then(|b| detect_bytes_date(b, ext))
+        .or_else(|| detect_file_internal_date(path))
+        .or_else(|| date_index.lookup_lba(lba))?;
+
+    if kind == "JPEG" && det.source != "EXIF" {
+        let _ = inject_jpeg_exif_if_missing(path, det.timestamp, false);
+    }
+    if matches!(kind, "MP4" | "MOV") && det.source != "MP4/MOV mvhd" {
+        let _ = stamp_video_creation_time(path, det.timestamp);
+    } else {
+        let _ = set_file_timestamps(path, det.timestamp);
+    }
+    Some(det)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn detect_and_carve(
     file: &mut File,
@@ -145,6 +200,7 @@ fn detect_and_carve(
     ss: u64,
     first: &[u8; SEC],
     map: Option<&SectorMap>,
+    date_index: &ImageDateIndex,
     intact_dir: &Path,
     partial_dir: &Path,
     file_idx: &mut usize,
@@ -162,6 +218,7 @@ fn detect_and_carve(
             let prefix = exif_date.unwrap_or_else(|| "JPEG".into());
             let path = dir.join(format!("{prefix}_{:04}_lba{lba}.jpg", *file_idx));
             write_all_bytes(&path, &data)?;
+            let det = apply_carved_date(&path, "JPEG", lba, Some(&data), date_index);
             return Ok(Some((
                 CarvedFile {
                     path,
@@ -169,6 +226,8 @@ fn detect_and_carve(
                     start_lba: lba,
                     size_bytes: data.len() as u64,
                     intact,
+                    detected_date: det.as_ref().map(|d| d.timestamp),
+                    date_source: det.map(|d| d.source),
                 },
                 secs,
             )));
@@ -183,6 +242,7 @@ fn detect_and_carve(
             let dir = if intact { intact_dir } else { partial_dir };
             let path = dir.join(format!("PNG_{:04}_lba{lba}.png", *file_idx));
             write_all_bytes(&path, &data)?;
+            let det = apply_carved_date(&path, "PNG", lba, Some(&data), date_index);
             return Ok(Some((
                 CarvedFile {
                     path,
@@ -190,6 +250,8 @@ fn detect_and_carve(
                     start_lba: lba,
                     size_bytes: data.len() as u64,
                     intact,
+                    detected_date: det.as_ref().map(|d| d.timestamp),
+                    date_source: det.map(|d| d.source),
                 },
                 secs,
             )));
@@ -207,6 +269,7 @@ fn detect_and_carve(
                 let dir = if intact { intact_dir } else { partial_dir };
                 let path = dir.join(format!("AVI_{:04}_lba{lba}.avi", *file_idx));
                 let written = copy_logical_range(file, lba, riff_size, ss, &path)?;
+                let det = apply_carved_date(&path, "AVI", lba, None, date_index);
                 return Ok(Some((
                     CarvedFile {
                         path,
@@ -214,6 +277,8 @@ fn detect_and_carve(
                         start_lba: lba,
                         size_bytes: written,
                         intact,
+                        detected_date: det.as_ref().map(|d| d.timestamp),
+                        date_source: det.map(|d| d.source),
                     },
                     secs,
                 )));
@@ -226,18 +291,22 @@ fn detect_and_carve(
         if let Some(total_len) = probe_bmff_size(file, lba, total_sectors, ss) {
             let secs = total_len.div_ceil(SEC as u64);
             let ext = if &first[8..12] == b"qt  " { "mov" } else { "mp4" };
+            let kind = if ext == "mov" { "MOV" } else { "MP4" };
             *file_idx += 1;
             let intact = is_range_intact(map, lba, secs);
             let dir = if intact { intact_dir } else { partial_dir };
             let path = dir.join(format!("VIDEO_{:04}_lba{lba}.{ext}", *file_idx));
             let written = copy_logical_range(file, lba, total_len, ss, &path)?;
+            let det = apply_carved_date(&path, kind, lba, None, date_index);
             return Ok(Some((
                 CarvedFile {
                     path,
-                    kind: if ext == "mov" { "MOV" } else { "MP4" },
+                    kind,
                     start_lba: lba,
                     size_bytes: written,
                     intact,
+                    detected_date: det.as_ref().map(|d| d.timestamp),
+                    date_source: det.map(|d| d.source),
                 },
                 secs,
             )));
@@ -265,6 +334,7 @@ fn detect_and_carve(
             let dir = if intact { intact_dir } else { partial_dir };
             let path = dir.join(format!("MPEG_{:04}_lba{lba}.mpg", *file_idx));
             let written = copy_logical_range(file, lba, total_len, ss, &path)?;
+            let det = apply_carved_date(&path, "MPEG", lba, None, date_index);
             return Ok(Some((
                 CarvedFile {
                     path,
@@ -272,6 +342,8 @@ fn detect_and_carve(
                     start_lba: lba,
                     size_bytes: written,
                     intact,
+                    detected_date: det.as_ref().map(|d| d.timestamp),
+                    date_source: det.map(|d| d.source),
                 },
                 secs,
             )));
@@ -283,6 +355,7 @@ fn detect_and_carve(
     let is_tiff_be = first[0..4] == [b'M', b'M', 0, 42];
     if is_tiff_le || is_tiff_be {
         let ext = if &first[8..10] == b"CR" { "cr2" } else { "tif" };
+        let kind = if ext == "cr2" { "CR2" } else { "TIFF" };
         let max_secs = (MAX_TIFF / SEC) as u64;
         let avail = (total_sectors - lba).min(max_secs).min(512);
         if avail >= 4 {
@@ -291,13 +364,16 @@ fn detect_and_carve(
             let dir = if intact { intact_dir } else { partial_dir };
             let path = dir.join(format!("RAW_{:04}_lba{lba}.{ext}", *file_idx));
             let written = copy_logical_range(file, lba, avail * SEC as u64, ss, &path)?;
+            let det = apply_carved_date(&path, kind, lba, None, date_index);
             return Ok(Some((
                 CarvedFile {
                     path,
-                    kind: if ext == "cr2" { "CR2" } else { "TIFF" },
+                    kind,
                     start_lba: lba,
                     size_bytes: written,
                     intact,
+                    detected_date: det.as_ref().map(|d| d.timestamp),
+                    date_source: det.map(|d| d.source),
                 },
                 avail,
             )));

@@ -4,13 +4,14 @@ use std::thread;
 
 use eframe::egui;
 
+use crate::date_detect::auto_stamp_path_dates;
 use crate::dvd_convert::{
     check_ffmpeg, convert_title_set, discover_titles, TitleSet, VideoPreset,
 };
 use crate::gui::theme::{retro_frame, retro_progress_bar, Palette};
 use crate::report::open_in_explorer;
 use crate::sys_win::play_retro_beep;
-use crate::timestamp::{stamp_path_dates, FileTimestamp};
+use crate::timestamp::FileTimestamp;
 
 pub struct DvdTabState {
     pub input_path: String,
@@ -27,8 +28,9 @@ pub struct DvdTabState {
     pub progress_pct: Arc<Mutex<f64>>,
     pub status: Arc<Mutex<String>>,
 
-    // Existing folder/file date stamper
+    // Existing folder/file auto-detect date stamper
     pub stamp_target: String,
+    pub stamp_source: String,
     pub stamp_date: String,
     pub stamp_overwrite_exif: bool,
     pub stamp_status: Arc<Mutex<String>>,
@@ -52,9 +54,12 @@ impl DvdTabState {
             progress_pct: Arc::new(Mutex::new(0.0)),
             status: Arc::new(Mutex::new("Select a DVD ISO/BIN or VIDEO_TS folder.".into())),
             stamp_target: String::new(),
+            stamp_source: String::new(),
             stamp_date: String::new(),
             stamp_overwrite_exif: false,
-            stamp_status: Arc::new(Mutex::new("Ready (e.g. D:\\Restore and date 2009-08-10).".into())),
+            stamp_status: Arc::new(Mutex::new(
+                "Ready — select a folder/file and press AUTO-DETECT & STAMP (date is optional).".into(),
+            )),
         }
     }
 
@@ -86,6 +91,7 @@ impl DvdTabState {
 pub fn render_dvd_tab(
     ui: &mut egui::Ui,
     state: &mut DvdTabState,
+    selected_drive: &str,
     beep_enabled: bool,
     p: Palette,
 ) {
@@ -285,10 +291,11 @@ pub fn render_dvd_tab(
         egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
             for (i, t) in state.titles.iter().enumerate() {
                 let mb = t.total_bytes as f64 / (1024.0 * 1024.0);
-                let dt = t
-                    .timestamp
-                    .map(|ts| ts.to_date_str())
-                    .unwrap_or_else(|| "no date".into());
+                let dt = match (t.timestamp, t.date_source.as_deref()) {
+                    (Some(ts), Some(src)) => format!("{} • {src}", ts.to_date_str()),
+                    (Some(ts), None) => ts.to_date_str(),
+                    (None, _) => "no date".into(),
+                };
                 ui.horizontal(|ui| {
                     if let Some(sel) = state.selected.get_mut(i) {
                         ui.checkbox(sel, "");
@@ -307,9 +314,9 @@ pub fn render_dvd_tab(
 
     ui.add_space(6.0);
     retro_frame(p).show(ui, |ui| {
-        ui.heading("STAMP DATES ON EXISTING VIDEOS & PHOTOS (Google Photos / iCloud)");
+        ui.heading("AUTO-DETECT & STAMP DATES (Google Photos / iCloud)");
         ui.horizontal(|ui| {
-            ui.label("Path:");
+            ui.label("Target:        ");
             ui.add(egui::TextEdit::singleline(&mut state.stamp_target).desired_width(340.0));
             if ui.button("Folder...").clicked() {
                 if let Some(d) = rfd::FileDialog::new().pick_folder() {
@@ -323,50 +330,105 @@ pub fn render_dvd_tab(
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Date:");
+            ui.label("Disc/ISO (opt.):");
+            ui.add(
+                egui::TextEdit::singleline(&mut state.stamp_source)
+                    .hint_text("Optional: E: or disc.iso to pull original burn date")
+                    .desired_width(340.0),
+            );
+            if ui.button("ISO/BIN...").clicked() {
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("Optical Image", &["iso", "bin"])
+                    .pick_file()
+                {
+                    state.stamp_source = f.to_string_lossy().to_string();
+                }
+            }
+            if !selected_drive.is_empty()
+                && ui.button(format!("Use Drive {selected_drive}")).clicked()
+            {
+                state.stamp_source = selected_drive.to_string();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Date (opt.):   ");
             ui.add(
                 egui::TextEdit::singleline(&mut state.stamp_date)
-                    .hint_text("2009-08-10 or 2009-08-10 14:30")
-                    .desired_width(220.0),
+                    .hint_text("Leave blank = AUTO-DETECT (or YYYY-MM-DD)")
+                    .desired_width(250.0),
             );
-            ui.checkbox(&mut state.stamp_overwrite_exif, "Overwrite existing EXIF");
-            if ui.button("SET DATE").clicked()
-                && !state.stamp_target.is_empty()
-                && !state.stamp_date.is_empty()
+            ui.checkbox(&mut state.stamp_overwrite_exif, "Overwrite EXIF");
+            let can_stamp = !state.stamp_target.trim().is_empty();
+            if ui
+                .add_enabled(
+                    can_stamp,
+                    egui::Button::new(
+                        egui::RichText::new("▶ AUTO-DETECT & STAMP")
+                            .color(p.accent)
+                            .strong(),
+                    ),
+                )
+                .clicked()
             {
-                match FileTimestamp::parse_user_date(&state.stamp_date) {
-                    Ok(ts) => {
-                        let target = PathBuf::from(&state.stamp_target);
-                        let ow = state.stamp_overwrite_exif;
-                        let st_slot = state.stamp_status.clone();
-                        if let Ok(mut s) = st_slot.lock() {
-                            *s = format!("Stamping {} with {}...", target.display(), ts.to_date_str());
-                        }
-                        thread::spawn(move || {
-                            let res = stamp_path_dates(&target, ts, ow);
-                            if let Ok(mut s) = st_slot.lock() {
-                                *s = match res {
-                                    Ok(sum) => format!(
-                                        "Done! {} videos stamped, {} JPEGs got EXIF, {} files updated ({} errors).",
-                                        sum.videos_stamped,
-                                        sum.jpegs_exif_added,
-                                        sum.files_touched,
-                                        sum.errors.len()
-                                    ),
-                                    Err(e) => format!("Error: {e}"),
-                                };
+                let manual_ts = if state.stamp_date.trim().is_empty() {
+                    None
+                } else {
+                    match FileTimestamp::parse_user_date(&state.stamp_date) {
+                        Ok(ts) => Some(ts),
+                        Err(e) => {
+                            if let Ok(mut s) = state.stamp_status.lock() {
+                                *s = format!("Invalid date: {e}");
                             }
-                            if beep_enabled {
-                                play_retro_beep(true);
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        if let Ok(mut s) = state.stamp_status.lock() {
-                            *s = format!("Invalid date: {e}");
+                            return;
                         }
                     }
+                };
+                let target = PathBuf::from(state.stamp_target.trim());
+                let src_opt = {
+                    let s = state.stamp_source.trim();
+                    (!s.is_empty()).then(|| s.to_string())
+                };
+                let ow = state.stamp_overwrite_exif;
+                let st_slot = state.stamp_status.clone();
+                if let Ok(mut s) = st_slot.lock() {
+                    *s = match manual_ts {
+                        Some(ts) => format!("Stamping {} with {}...", target.display(), ts.to_date_str()),
+                        None => format!("Auto-detecting dates in {}...", target.display()),
+                    };
                 }
+                thread::spawn(move || {
+                    let res = auto_stamp_path_dates(&target, manual_ts, src_opt.as_deref(), ow);
+                    if let Ok(mut s) = st_slot.lock() {
+                        *s = match res {
+                            Ok(sum) => {
+                                let src_note = if sum.sources_used.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" [{}]", sum.sources_used.join(", "))
+                                };
+                                let tip = if sum.unresolved_files > 0 {
+                                    format!(
+                                        " — {} unresolved (insert original disc & click 'Use Drive', or enter a date).",
+                                        sum.unresolved_files
+                                    )
+                                } else {
+                                    String::new()
+                                };
+                                format!(
+                                    "Done! {} stamped ({} videos, {} JPEGs EXIF, {} errors){src_note}{tip}",
+                                    sum.stamped_files,
+                                    sum.videos_stamped,
+                                    sum.jpegs_exif_added,
+                                    sum.errors.len()
+                                )
+                            }
+                            Err(e) => format!("Error: {e}"),
+                        };
+                    }
+                    if beep_enabled {
+                        play_retro_beep(true);
+                    }
+                });
             }
         });
         if let Ok(s) = state.stamp_status.lock() {

@@ -331,7 +331,7 @@ fn parse_iso_date(bytes: &[u8]) -> Option<String> {
     Some(format!("{}-{}-{}", &s[0..4], &s[4..6], &s[6..8]))
 }
 
-fn parse_iso_volume_ts(bytes: &[u8]) -> Option<FileTimestamp> {
+pub(crate) fn parse_iso_volume_ts(bytes: &[u8]) -> Option<FileTimestamp> {
     if bytes.len() < 17 {
         return None;
     }
