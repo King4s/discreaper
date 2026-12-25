@@ -7,8 +7,7 @@ use crate::engine::EngineSnapshot;
 use crate::fs_probe::ContentScan;
 use crate::scsi::media_id::MediaIdentity;
 use crate::scsi::mmc::MmcDrive;
-use crate::scsi::spti::SptiTransport;
-use crate::scsi::{normalize_drive_path, ScsiError};
+use crate::scsi::{normalize_drive_path, NativeScsiTransport, ScsiError};
 use crate::tui::format_duration;
 
 /// Formats and prints the list of detected optical drives.
@@ -20,7 +19,7 @@ pub fn print_drive_list(drives: &[String]) {
     println!("Optical drives found ({}):", drives.len());
     for drv in drives {
         let dev = normalize_drive_path(drv).unwrap_or_else(|_| drv.clone());
-        let detail = match SptiTransport::open(&dev) {
+        let detail = match NativeScsiTransport::open(&dev) {
             Ok(transport) => {
                 let mut mmc = MmcDrive::new(transport);
                 match mmc.inquiry() {
@@ -29,7 +28,13 @@ pub fn print_drive_list(drives: &[String]) {
                 }
             }
             Err(ScsiError::AccessDenied { .. }) => {
-                "Run as Administrator to read SCSI INQUIRY".to_string()
+                if cfg!(windows) {
+                    "Run as Administrator to read SCSI INQUIRY".to_string()
+                } else if cfg!(target_os = "linux") {
+                    "Permission denied (add user to optical/cdrom group or run with sudo)".to_string()
+                } else {
+                    "Permission denied (unmount disc or run with sudo)".to_string()
+                }
             }
             Err(e) => e.to_string(),
         };

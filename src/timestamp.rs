@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
 
-use crate::scsi::spti::atomic_replace_file;
+use crate::scsi::atomic_replace_file;
 
 /// Calendar date/time with timezone offset in minutes (east of UTC is positive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -203,7 +203,67 @@ pub fn set_file_timestamps(path: &Path, ts: FileTimestamp) -> std::io::Result<()
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn set_unix_utimensat(path: &Path, unix_secs: i64) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid path"))?;
+    let ts = libc::timespec {
+        tv_sec: unix_secs as libc::time_t,
+        tv_nsec: 0,
+    };
+    let times = [ts, ts];
+    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
+    if rc != 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_file_timestamps(path: &Path, ts: FileTimestamp) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let unix = ts.to_unix_secs();
+    if let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+        #[repr(C)]
+        struct TimeAttrs {
+            crtime: libc::timespec,
+            modtime: libc::timespec,
+        }
+        let mut attrlist: libc::attrlist = unsafe { std::mem::zeroed() };
+        attrlist.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        attrlist.commonattr = libc::ATTR_CMN_CRTIME | libc::ATTR_CMN_MODTIME;
+        let t = libc::timespec {
+            tv_sec: unix as libc::time_t,
+            tv_nsec: 0,
+        };
+        let mut attrs = TimeAttrs {
+            crtime: t,
+            modtime: t,
+        };
+        let rc = unsafe {
+            libc::setattrlist(
+                c_path.as_ptr(),
+                &mut attrlist as *mut _ as *mut libc::c_void,
+                &mut attrs as *mut _ as *mut libc::c_void,
+                std::mem::size_of::<TimeAttrs>(),
+                0,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+    }
+    set_unix_utimensat(path, unix)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn set_file_timestamps(path: &Path, ts: FileTimestamp) -> std::io::Result<()> {
+    set_unix_utimensat(path, ts.to_unix_secs())
+}
+
+#[cfg(not(any(windows, unix)))]
 pub fn set_file_timestamps(_path: &Path, _ts: FileTimestamp) -> std::io::Result<()> {
     Ok(())
 }
@@ -450,6 +510,26 @@ mod tests {
 
         // Second call without overwrite does NOT touch it
         assert!(!inject_jpeg_exif_if_missing(&p, ts, false).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_file_timestamps_updates_mtime() {
+        let dir = std::env::temp_dir().join("discreaper_ts_test");
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("sample.bin");
+        fs::write(&p, b"hello").unwrap();
+
+        let target = FileTimestamp::parse_user_date("2011-06-15 12:30:00").unwrap();
+        set_file_timestamps(&p, target).unwrap();
+        let meta = fs::metadata(&p).unwrap();
+        let secs = meta
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert_eq!(secs, target.to_unix_secs());
         let _ = fs::remove_dir_all(&dir);
     }
 }

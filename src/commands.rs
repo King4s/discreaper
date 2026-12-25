@@ -22,8 +22,7 @@ use crate::report::{
 };
 use crate::scsi::media_id::probe_media_id;
 use crate::scsi::mmc::MmcDrive;
-use crate::scsi::spti::SptiTransport;
-use crate::scsi::{normalize_drive_path, ScsiError};
+use crate::scsi::{normalize_drive_path, NativeScsiTransport, ScsiError};
 use crate::tui;
 
 pub fn default_map_path(output: &Path) -> PathBuf {
@@ -46,17 +45,27 @@ pub fn default_html_path(output: &Path) -> PathBuf {
 
 pub fn format_open_error(err: ScsiError) -> anyhow::Error {
     match err {
-        ScsiError::AccessDenied { path } => anyhow!(
-            "Access denied to {path}.\n\
-             Windows requires Administrator privileges for raw SCSI/SPTI access.\n\
-             Open PowerShell or Terminal as Administrator and run the command again."
-        ),
+        ScsiError::AccessDenied { path } => {
+            if cfg!(windows) {
+                anyhow!(
+                    "Access denied to {path}.\nWindows requires Administrator privileges for raw SCSI/SPTI access.\nRun PowerShell or Terminal as Administrator."
+                )
+            } else if cfg!(target_os = "linux") {
+                anyhow!(
+                    "Access denied to {path}.\nAdd your user to the `optical`/`cdrom` group (e.g. `sudo usermod -aG optical $USER`), or run with `sudo`."
+                )
+            } else {
+                anyhow!(
+                    "Access denied to {path}.\nUnmount the disc if busy or run with `sudo`."
+                )
+            }
+        }
         other => anyhow!(other),
     }
 }
 
 pub fn run_engine_ui(
-    mmc: MmcDrive<SptiTransport>,
+    mmc: MmcDrive<NativeScsiTransport>,
     cfg: EngineConfig,
     sector_map: SectorMap,
     no_tui: bool,
@@ -84,7 +93,7 @@ pub fn cmd_probe(
     check_dir: Option<PathBuf>,
 ) -> Result<()> {
     let dev = normalize_drive_path(&drive)?;
-    let transport = SptiTransport::open(&dev).map_err(format_open_error)?;
+    let transport = NativeScsiTransport::open(&dev).map_err(format_open_error)?;
     let mut mmc = MmcDrive::new(transport);
     let info = probe_disc(&mut mmc, sectors).map_err(format_open_error)?;
     cli_output::print_disc_info(&info);
@@ -153,7 +162,7 @@ pub struct DumpArgs {
 
 pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     let dev = normalize_drive_path(&a.drive)?;
-    let transport = SptiTransport::open(&dev).map_err(format_open_error)?;
+    let transport = NativeScsiTransport::open(&dev).map_err(format_open_error)?;
     let mut mmc = MmcDrive::new(transport);
     let info = probe_disc(&mut mmc, a.sectors).map_err(format_open_error)?;
     let media_id = probe_media_id(&mut mmc, info.profile.family());
@@ -183,7 +192,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     let resolved_mode: ReadMode = info.resolve_read_mode(a.mode, &a.output);
     let map_path = a.map.unwrap_or_else(|| default_map_path(&a.output));
     let sector_size = resolved_mode.image_sector_size() as u64;
-    if let Some(free_b) = crate::sys_win::free_disk_bytes(&a.output) {
+    if let Some(free_b) = crate::platform::free_disk_bytes(&a.output) {
         let est_b = info.total_sectors * sector_size;
         if free_b < est_b.saturating_add(200 * 1024 * 1024) {
             eprintln!(
@@ -249,7 +258,7 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     };
 
     run_engine_ui(mmc, cfg, sector_map, a.no_tui)?;
-    crate::sys_win::play_retro_beep(true);
+    crate::platform::play_retro_beep(true);
 
     if !a.no_report {
         if let Ok(final_map) = SectorMap::load(&map_path, sector_size) {
@@ -301,15 +310,16 @@ pub fn cmd_dump(a: DumpArgs) -> Result<()> {
     if a.mount_after && resolved_mode == ReadMode::Data2048 {
         match mount_iso(&a.output) {
             Ok(Some(d)) => {
-                println!("ISO mounted as {d} - opening Explorer.");
-                open_in_explorer(&format!("{d}\\"));
+                let target = crate::platform::format_mount_open_target(&d);
+                println!("ISO mounted at {d} - opening {}.", crate::platform::file_manager_name());
+                open_in_explorer(&target);
             }
-            Ok(None) => println!("ISO mounted (no drive letter returned)."),
+            Ok(None) => println!("ISO mounted (no mount point returned)."),
             Err(e) => eprintln!("Could not mount ISO: {e}"),
         }
     }
     if a.eject_when_done {
-        if let Ok(t) = SptiTransport::open(&dev) {
+        if let Ok(t) = NativeScsiTransport::open(&dev) {
             let mut m = MmcDrive::new(t);
             let _ = m.start_stop_unit(true);
         }
@@ -401,7 +411,7 @@ pub fn cmd_rescue(
     let _ = unmount_iso(&image);
 
     let dev = normalize_drive_path(&drive)?;
-    let transport = SptiTransport::open(&dev).map_err(format_open_error)?;
+    let transport = NativeScsiTransport::open(&dev).map_err(format_open_error)?;
     let mut mmc = MmcDrive::new(transport);
     let info = probe_disc(&mut mmc, None).map_err(format_open_error)?;
     let ses = mmc.read_last_session_start().unwrap_or(0) as u64;
@@ -487,8 +497,8 @@ pub fn cmd_rescue(
     }
     if mount_after && sector_size == 2048 {
         if let Ok(Some(d)) = mount_iso(&image) {
-            println!("ISO re-mounted as {d}.");
-            open_in_explorer(&format!("{d}\\"));
+            println!("ISO re-mounted at {d}.");
+            open_in_explorer(&crate::platform::format_mount_open_target(&d));
         }
     }
     Ok(())
@@ -646,7 +656,7 @@ pub fn cmd_to_mp4(
         let out_mb = std::fs::metadata(&out_file).map(|m| m.len()).unwrap_or(0) as f64 / (1024.0 * 1024.0);
         println!("  Saved ({out_mb:.1} MiB): {}", out_file.display());
     }
-    crate::sys_win::play_retro_beep(true);
+    crate::platform::play_retro_beep(true);
     println!("\nDone! All cloud-ready videos are saved in {}", output_dir.display());
     Ok(())
 }
@@ -697,6 +707,6 @@ pub fn cmd_set_date(
     for err in &sum.errors {
         eprintln!("  ! {err}");
     }
-    crate::sys_win::play_retro_beep(sum.errors.is_empty());
+    crate::platform::play_retro_beep(sum.errors.is_empty());
     Ok(())
 }

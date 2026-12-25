@@ -1,0 +1,6 @@
+[package]
+name = "discreaper-verified"
+version = "0.6.0"
+edition = "2021"
+license = "MIT"
+description = "Formally verified Fang SCSI transport bounds and status-classification kernels for discreaper"

@@ -33,9 +33,10 @@ use crate::mapfile::SectorMap;
 use crate::report::{analyze_damage, compute_sha256, write_report_file, DamageReport};
 use crate::scsi::media_id::{probe_media_id, MediaIdentity};
 use crate::scsi::mmc::MmcDrive;
-use crate::scsi::normalize_drive_path;
-use crate::scsi::spti::{enumerate_optical_drives, SptiTransport};
-use crate::sys_win::{is_elevated, play_retro_beep, relaunch_as_admin};
+use crate::platform::{
+    default_drive_placeholder, has_drive_access, is_elevated, play_retro_beep, relaunch_as_admin,
+};
+use crate::scsi::{enumerate_optical_drives, normalize_drive_path, NativeScsiTransport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ActiveTab {
@@ -102,7 +103,10 @@ impl DiscReaperApp {
         let cfg = AppConfig::load();
         let theme = RetroTheme::from_key(&cfg.theme);
         let drives = enumerate_optical_drives();
-        let selected_drive = drives.first().cloned().unwrap_or_else(|| "E:".into());
+        let selected_drive = drives
+            .first()
+            .cloned()
+            .unwrap_or_else(|| default_drive_placeholder().into());
         let mut extra = ExtraTabsState::new();
         if !cfg.default_out_dir.is_empty() {
             extra.batch_out_dir = cfg.default_out_dir.clone();
@@ -156,7 +160,7 @@ impl DiscReaperApp {
         let slot = self.probe_result_slot.clone();
         thread::spawn(move || {
             let res = (|| -> Result<ProbeResult, String> {
-                let transport = SptiTransport::open(&dev).map_err(|e| e.to_string())?;
+                let transport = NativeScsiTransport::open(&dev).map_err(|e| e.to_string())?;
                 let mut mmc = MmcDrive::new(transport);
                 let info = probe_disc(&mut mmc, None).map_err(|e| e.to_string())?;
                 let ses = mmc.read_last_session_start().unwrap_or(0) as u64;
@@ -251,7 +255,7 @@ impl DiscReaperApp {
         let Ok(dev) = normalize_drive_path(&self.selected_drive) else {
             return;
         };
-        let transport = match SptiTransport::open(&dev) {
+        let transport = match NativeScsiTransport::open(&dev) {
             Ok(t) => t,
             Err(e) => {
                 self.probe_status = format!("Open error: {e}");
@@ -421,7 +425,7 @@ impl DiscReaperApp {
 
     pub(super) fn eject_selected(&mut self) {
         if let Ok(dev) = normalize_drive_path(&self.selected_drive) {
-            if let Ok(t) = SptiTransport::open(&dev) {
+            if let Ok(t) = NativeScsiTransport::open(&dev) {
                 let mut m = MmcDrive::new(t);
                 let _ = m.start_stop_unit(true);
                 self.probe_status = "Tray ejected.".into();
@@ -458,7 +462,7 @@ impl eframe::App for DiscReaperApp {
                 ui.label("DRIVE:");
                 egui::ComboBox::from_id_salt("drv_sel")
                     .selected_text(&self.selected_drive)
-                    .width(64.0)
+                    .width(140.0)
                     .show_ui(ui, |ui| {
                         for d in &self.drives {
                             ui.selectable_value(&mut self.selected_drive, d.clone(), d);
@@ -477,11 +481,25 @@ impl eframe::App for DiscReaperApp {
                     self.eject_selected();
                 }
                 ui.separator();
+                let access_ok = self.elevated || has_drive_access(&self.selected_drive);
                 if self.elevated {
-                    ui.colored_label(p.good, "ADMIN ✓");
+                    let lbl = if cfg!(windows) { "ADMIN ✓" } else { "ROOT ✓" };
+                    ui.colored_label(p.good, lbl);
+                } else if access_ok {
+                    ui.colored_label(p.good, "DRIVE ACCESS ✓");
                 } else {
-                    ui.colored_label(p.warn, "⚠ NOT ADMIN");
-                    if ui.button("Restart as Admin").clicked() {
+                    let warn_lbl = if cfg!(windows) {
+                        "⚠ NOT ADMIN"
+                    } else {
+                        "⚠ NO DRIVE ACCESS"
+                    };
+                    let btn_lbl = if cfg!(windows) {
+                        "Restart as Admin"
+                    } else {
+                        "Restart as Root"
+                    };
+                    ui.colored_label(p.warn, warn_lbl);
+                    if ui.button(btn_lbl).clicked() {
                         if relaunch_as_admin().is_ok() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }

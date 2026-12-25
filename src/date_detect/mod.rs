@@ -14,8 +14,7 @@ use crate::fs_probe::iso9660::parse_iso_volume_ts;
 use crate::fs_probe::udf::{parse_udf_ts, tag_id};
 use crate::fs_probe::{scan_content, DriveSectorReader, ImageSectorReader, SectorReader, SECTOR_2048};
 use crate::scsi::mmc::MmcDrive;
-use crate::scsi::normalize_drive_path;
-use crate::scsi::spti::SptiTransport;
+use crate::scsi::{normalize_drive_path, NativeScsiTransport};
 use crate::timestamp::{
     inject_jpeg_exif_if_missing, set_file_timestamps, stamp_path_dates, stamp_video_creation_time,
     FileTimestamp,
@@ -103,7 +102,7 @@ pub fn index_image_dates(image_path: &Path, sector_size: u64) -> ImageDateIndex 
 /// Probes a live optical drive (`E:` or `\\.\E:`) for its original ISO 9660 / UDF disc date.
 pub fn detect_live_disc_date(drive: &str) -> Result<Option<DetectedDate>> {
     let dev = normalize_drive_path(drive)?;
-    let transport = SptiTransport::open(&dev).map_err(|e| anyhow!(e))?;
+    let transport = NativeScsiTransport::open(&dev).map_err(|e| anyhow!(e))?;
     let mut mmc = MmcDrive::new(transport);
     let ses = mmc.read_last_session_start().unwrap_or(0) as u64;
     let mut reader = DriveSectorReader { drive: &mut mmc };
@@ -312,7 +311,7 @@ pub fn auto_stamp_path_dates(
     let mut summary = AutoStampSummary::default();
     let source_date: Option<DetectedDate> = match source_disc_or_iso.map(str::trim) {
         Some(s) if !s.is_empty() => {
-            let is_drive = s.starts_with(r"\\.\") || (s.len() <= 3 && s.ends_with(':'));
+            let is_drive = crate::scsi::looks_like_drive_path(s);
             if is_drive {
                 detect_live_disc_date(s).ok().flatten()
             } else {

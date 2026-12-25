@@ -18,8 +18,7 @@ use crate::mapfile::SectorMap;
 use crate::report::{analyze_damage, compute_sha256, print_damage_summary, write_report_file};
 use crate::scsi::media_id::probe_media_id;
 use crate::scsi::mmc::MmcDrive;
-use crate::scsi::spti::SptiTransport;
-use crate::scsi::{normalize_drive_path, SenseClass};
+use crate::scsi::{normalize_drive_path, NativeScsiTransport, SenseClass};
 use crate::tui;
 
 pub struct BatchOptions {
@@ -105,10 +104,10 @@ fn sanitize_label(label: &str) -> String {
     }
 }
 
-fn wait_for_disc_present(dev: &str) -> Result<MmcDrive<SptiTransport>> {
+fn wait_for_disc_present(dev: &str) -> Result<MmcDrive<NativeScsiTransport>> {
     println!("\nInsert next CD/DVD into {dev} (Ctrl+C to stop batch)...");
     loop {
-        if let Ok(transport) = SptiTransport::open(dev) {
+        if let Ok(transport) = NativeScsiTransport::open(dev) {
             let mut mmc = MmcDrive::new(transport);
             match mmc.test_unit_ready() {
                 Ok(()) => return Ok(mmc),
@@ -128,7 +127,7 @@ fn wait_for_disc_present(dev: &str) -> Result<MmcDrive<SptiTransport>> {
 fn wait_for_disc_removed(dev: &str) {
     println!("Waiting for disc to be removed from {dev}...");
     loop {
-        if let Ok(transport) = SptiTransport::open(dev) {
+        if let Ok(transport) = NativeScsiTransport::open(dev) {
             let mut mmc = MmcDrive::new(transport);
             match mmc.test_unit_ready() {
                 Err(e) if e.sense_class() == Some(SenseClass::NoMedium) => return,
@@ -204,7 +203,7 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
                 &opts.out_dir,
                 &format!("SKIP fp={fingerprint} label='{}' reason='{}'", scan.volume_label, scan.verdict_reason),
             );
-            crate::sys_win::play_retro_beep(false);
+            crate::platform::play_retro_beep(false);
             let _ = mmc.start_stop_unit(true);
             wait_for_disc_removed(&dev);
             continue;
@@ -333,8 +332,8 @@ pub fn run_batch(opts: BatchOptions) -> Result<()> {
             fp_index.insert(fingerprint, (image_path, map_path));
         }
 
-        crate::sys_win::play_retro_beep(true);
-        if let Ok(transport) = SptiTransport::open(&dev) {
+        crate::platform::play_retro_beep(true);
+        if let Ok(transport) = NativeScsiTransport::open(&dev) {
             let mut mmc_eject = MmcDrive::new(transport);
             let _ = mmc_eject.start_stop_unit(true);
         }

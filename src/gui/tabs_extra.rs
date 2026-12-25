@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -126,14 +125,16 @@ pub fn render_files_tab(
         });
 
         ui.horizontal(|ui| {
-            if ui.button("Mount + Explorer").clicked() && !state.rescue_image.is_empty() {
+            let fm_name = crate::platform::file_manager_name();
+            if ui.button(format!("Mount + {fm_name}")).clicked() && !state.rescue_image.is_empty() {
                 match mount_iso(std::path::Path::new(&state.rescue_image)) {
                     Ok(Some(d)) => {
-                        open_in_explorer(&format!("{d}\\"));
+                        let target = crate::platform::format_mount_open_target(&d);
+                        open_in_explorer(&target);
                         state.mounted_drive = Some(d.clone());
-                        state.files_status = format!("Mounted as {d} and opened in Explorer.");
+                        state.files_status = format!("Mounted at {d} and opened in {fm_name}.");
                     }
-                    Ok(None) => state.files_status = "Mounted (no drive letter returned).".into(),
+                    Ok(None) => state.files_status = "Mounted (no mount point returned).".into(),
                     Err(e) => state.files_status = format!("Mount error: {e}"),
                 }
             }
@@ -454,29 +455,15 @@ pub fn render_batch_tab(ui: &mut egui::Ui, state: &mut ExtraTabsState, drive: &s
             ui.checkbox(&mut state.batch_fast, "Fast dump (--fast)");
         });
         if ui.button("▶ START BATCH IN TERMINAL").clicked() && !state.batch_out_dir.is_empty() {
-            if let Ok(exe) = std::env::current_exe() {
-                #[cfg(windows)]
-                use std::os::windows::process::CommandExt;
-                let mut cmd = Command::new("cmd");
-                let mut args = format!(
-                    "/C start \"DiscReaper Batch\" \"{}\" batch {} --out-dir \"{}\"",
-                    exe.display(),
-                    drive,
-                    state.batch_out_dir
-                );
-                if !state.batch_only_media {
-                    args.push_str(" --all-discs");
-                }
-                if state.batch_fast {
-                    args.push_str(" --fast");
-                }
-                #[cfg(windows)]
-                cmd.raw_arg(args);
-                #[cfg(not(windows))]
-                cmd.arg(args);
-                let _ = cmd.spawn();
-                state.batch_status = format!("Batch window started for {drive} -> {}", state.batch_out_dir);
-            }
+            state.batch_status = match crate::platform::launch_batch_in_terminal(
+                drive,
+                &state.batch_out_dir,
+                state.batch_only_media,
+                state.batch_fast,
+            ) {
+                Ok(()) => format!("Batch window started for {drive} -> {}", state.batch_out_dir),
+                Err(e) => format!("Could not open terminal: {e}"),
+            };
         }
         if !state.batch_status.is_empty() {
             ui.colored_label(p.accent, &state.batch_status);

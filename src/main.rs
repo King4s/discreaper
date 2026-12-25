@@ -18,7 +18,7 @@ mod merge;
 mod picker;
 mod report;
 mod scsi;
-mod sys_win;
+mod platform;
 mod timestamp;
 mod tui;
 
@@ -34,13 +34,13 @@ use crate::commands::{
 };
 use crate::disc::RequestedMode;
 use crate::dvd_convert::VideoPreset;
-use crate::scsi::spti::enumerate_optical_drives;
+use crate::scsi::enumerate_optical_drives;
 
 #[derive(Parser)]
 #[command(
     name = "discreaper",
     version,
-    about = "Hardcore Windows raw SCSI/SPTI direct-read CD/DVD recovery lab"
+    about = "Cross-platform raw SCSI direct-read CD/DVD recovery lab (Windows SPTI, Linux SG_IO, macOS IOKit)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -57,7 +57,7 @@ enum Commands {
 
     /// Inspect a disc via raw SCSI (profile, C2, Media ID/ATIP/ADIP, TOC, media/crypto scan)
     Probe {
-        /// Drive letter or device path (e.g. E: or \\.\E:)
+        /// Optical drive path (e.g. E:, /dev/sr0, /dev/rdisk2, or optical0)
         drive: String,
         /// Override sector count when TOC is damaged
         #[arg(long)]

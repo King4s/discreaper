@@ -68,8 +68,8 @@ pub fn check_ffmpeg() -> Result<String> {
         .output()
         .map_err(|_| {
             anyhow!(
-                "ffmpeg was not found on PATH.\n\
-                 Install it with: winget install Gyan.FFmpeg"
+                "ffmpeg was not found on PATH.\nInstall it with: {}",
+                crate::platform::ffmpeg_install_hint()
             )
         })?;
     if !out.status.success() {

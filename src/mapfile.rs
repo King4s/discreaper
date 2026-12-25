@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-use crate::scsi::spti::atomic_replace_file;
+use crate::scsi::atomic_replace_file;
 
 /// Sector recovery state using GNU `ddrescue` status characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

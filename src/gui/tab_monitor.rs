@@ -198,8 +198,12 @@ fn execute_suggested_action(app: &mut DiscReaperApp, kind: ActionKind) {
             if let Ok(mut st) = app.post_dump_status.lock() {
                 *st = match mount_iso(&img) {
                     Ok(Some(d)) => {
-                        open_in_explorer(&format!("{d}\\"));
-                        format!("Mounted as {d} and opened in Explorer.")
+                        let target = crate::platform::format_mount_open_target(&d);
+                        open_in_explorer(&target);
+                        format!(
+                            "Mounted at {d} and opened in {}.",
+                            crate::platform::file_manager_name()
+                        )
                     }
                     Ok(None) => "ISO mounted.".into(),
                     Err(e) => format!("Mount error: {e}"),

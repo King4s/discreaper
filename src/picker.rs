@@ -212,12 +212,16 @@ pub fn run_file_picker(image_path: &Path, report: &DamageReport) -> Result<Picke
                     KeyCode::Char('o' | 'O') => {
                         match mount_iso(image_path) {
                             Ok(Some(drv)) => {
-                                open_in_explorer(&format!("{drv}\\"));
-                                status_msg = format!("Mounted as {drv} and opened in Explorer.");
+                                let target = crate::platform::format_mount_open_target(&drv);
+                                open_in_explorer(&target);
+                                status_msg = format!(
+                                    "Mounted at {drv} and opened in {}.",
+                                    crate::platform::file_manager_name()
+                                );
                                 mounted_drive = Some(drv);
                             }
                             Ok(None) => {
-                                status_msg = "Mounted, but no drive letter was returned.".into();
+                                status_msg = "Mounted, but no mount point was returned.".into();
                             }
                             Err(e) => {
                                 status_msg = format!("Mount error: {e}");

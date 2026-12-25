@@ -6,7 +6,7 @@ use crate::fs_probe::ContentVerdict;
 use crate::gui::theme::{retro_frame, Palette};
 use crate::gui::DiscReaperApp;
 use crate::scsi::media_id::ArchivalRisk;
-use crate::sys_win::free_disk_bytes;
+use crate::platform::free_disk_bytes;
 
 pub fn render_probe_dump_tab(app: &mut DiscReaperApp, ui: &mut egui::Ui, p: Palette) {
     let mut trigger_probe = false;

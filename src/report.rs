@@ -289,13 +289,47 @@ pub fn print_damage_summary(damage: &DamageReport) {
     }
 }
 
+#[cfg(windows)]
 fn clean_windows_path(path: &Path) -> String {
     let abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let s = abs.to_string_lossy();
     s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\'', "''")
 }
 
-/// Mounts an ISO file via Windows PowerShell `Mount-DiskImage` and returns its drive letter (e.g. `F:`).
+#[cfg(target_os = "linux")]
+fn linux_mount_dir(path: &Path) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(path.to_string_lossy().as_bytes());
+    let d = h.finalize();
+    let tag = format!("{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", d[0], d[1], d[2], d[3], d[4], d[5]);
+    std::path::PathBuf::from(format!("/tmp/discreaper-mnt-{tag}"))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_loop_dev(text: &str) -> Option<String> {
+    for tok in text.split(|c: char| c.is_whitespace() || c == ',' || c == '.' || c == ':') {
+        if tok.starts_with("/dev/loop") && tok.len() > "/dev/loop".len() {
+            return Some(tok.to_string());
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn parse_udisks_mount_point(text: &str) -> Option<String> {
+    let after = text.split_once(" at ")?.1;
+    let mnt = after.trim().trim_end_matches('.').trim();
+    if mnt.starts_with('/') {
+        Some(mnt.to_string())
+    } else {
+        None
+    }
+}
+
+/// Mounts an ISO image using the native OS mechanism.
+/// Returns the mounted drive letter (Windows) or mount directory path (Linux/macOS).
+#[cfg(windows)]
 pub fn mount_iso(image_path: &Path) -> Result<Option<String>> {
     let p = clean_windows_path(image_path);
     let script = format!(
@@ -319,7 +353,96 @@ pub fn mount_iso(image_path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Unmounts an ISO file via Windows PowerShell `Dismount-DiskImage` (safe no-op if not mounted).
+#[cfg(target_os = "macos")]
+pub fn mount_iso(image_path: &Path) -> Result<Option<String>> {
+    let abs = fs::canonicalize(image_path).unwrap_or_else(|_| image_path.to_path_buf());
+    let out = Command::new("hdiutil")
+        .args(["attach", "-readonly"])
+        .arg(&abs)
+        .output()
+        .context("Could not run hdiutil attach")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(anyhow!("hdiutil attach failed: {}", stderr.trim()));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut mount_pt = None;
+    for line in stdout.lines() {
+        if let Some(idx) = line.find("/Volumes/") {
+            mount_pt = Some(line[idx..].trim().to_string());
+        }
+    }
+    Ok(mount_pt)
+}
+
+#[cfg(target_os = "linux")]
+pub fn mount_iso(image_path: &Path) -> Result<Option<String>> {
+    let abs = fs::canonicalize(image_path).unwrap_or_else(|_| image_path.to_path_buf());
+
+    // 1. Prefer unprivileged udisksctl loop-setup + mount.
+    if let Ok(setup) = Command::new("udisksctl")
+        .args(["loop-setup", "-r", "-f"])
+        .arg(&abs)
+        .output()
+    {
+        if setup.status.success() {
+            let setup_out = format!(
+                "{} {}",
+                String::from_utf8_lossy(&setup.stdout),
+                String::from_utf8_lossy(&setup.stderr)
+            );
+            if let Some(loop_dev) = parse_loop_dev(&setup_out) {
+                let mnt = Command::new("udisksctl")
+                    .args(["mount", "-b", &loop_dev])
+                    .output()
+                    .context("Could not run udisksctl mount")?;
+                if mnt.status.success() {
+                    let mnt_out = String::from_utf8_lossy(&mnt.stdout);
+                    return Ok(parse_udisks_mount_point(&mnt_out).or(Some(loop_dev)));
+                }
+                let _ = Command::new("udisksctl")
+                    .args(["loop-delete", "-b", &loop_dev])
+                    .output();
+            }
+        }
+    }
+
+    let mnt_dir = linux_mount_dir(&abs);
+    fs::create_dir_all(&mnt_dir)?;
+
+    // 2. If running as root, use mount -o loop,ro directly.
+    if crate::platform::is_elevated() {
+        let out = Command::new("mount")
+            .args(["-o", "loop,ro"])
+            .arg(&abs)
+            .arg(&mnt_dir)
+            .output()
+            .context("Could not execute mount -o loop,ro")?;
+        if out.status.success() {
+            return Ok(Some(mnt_dir.to_string_lossy().to_string()));
+        }
+    }
+
+    // 3. Fallback: fuseiso (unprivileged FUSE mount).
+    if let Ok(out) = Command::new("fuseiso").arg(&abs).arg(&mnt_dir).output() {
+        if out.status.success() {
+            return Ok(Some(mnt_dir.to_string_lossy().to_string()));
+        }
+    }
+
+    let _ = fs::remove_dir(&mnt_dir);
+    Err(anyhow!(
+        "Could not mount ISO. Ensure `udisks2` (udisksctl) or `fuseiso` is installed, or run with sudo."
+    ))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn mount_iso(_image_path: &Path) -> Result<Option<String>> {
+    Err(anyhow!("ISO mounting is not supported on this OS"))
+}
+
+/// Unmounts an ISO file (safe no-op if not currently mounted).
+#[cfg(windows)]
 pub fn unmount_iso(image_path: &Path) -> Result<()> {
     let p = clean_windows_path(image_path);
     let script = format!(
@@ -336,9 +459,87 @@ pub fn unmount_iso(image_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Opens a mounted drive letter or folder in Windows Explorer.
+#[cfg(target_os = "macos")]
+pub fn unmount_iso(image_path: &Path) -> Result<()> {
+    let abs = fs::canonicalize(image_path).unwrap_or_else(|_| image_path.to_path_buf());
+    let abs_str = abs.to_string_lossy();
+    let Ok(info) = Command::new("hdiutil").arg("info").output() else {
+        return Ok(());
+    };
+    let text = String::from_utf8_lossy(&info.stdout);
+    let mut matched_image = false;
+    let mut devs = Vec::new();
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix("image-path") {
+            let img_p = p.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
+            matched_image = img_p == abs_str.as_ref();
+        } else if matched_image && line.starts_with("/dev/disk") {
+            if let Some(dev) = line.split_whitespace().next() {
+                devs.push(dev.to_string());
+                matched_image = false;
+            }
+        }
+    }
+    for dev in devs {
+        let _ = Command::new("hdiutil").args(["detach", &dev]).output();
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn unmount_iso(image_path: &Path) -> Result<()> {
+    let abs = fs::canonicalize(image_path).unwrap_or_else(|_| image_path.to_path_buf());
+    if let Ok(out) = Command::new("losetup").arg("-j").arg(&abs).output() {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if let Some((loop_dev, _)) = line.split_once(':') {
+                    let loop_dev = loop_dev.trim();
+                    if loop_dev.starts_with("/dev/loop") {
+                        let u_ok = Command::new("udisksctl")
+                            .args(["unmount", "-b", loop_dev])
+                            .output()
+                            .is_ok_and(|o| o.status.success());
+                        if u_ok {
+                            let _ = Command::new("udisksctl")
+                                .args(["loop-delete", "-b", loop_dev])
+                                .output();
+                        } else if crate::platform::is_elevated() {
+                            let _ = Command::new("umount").arg(loop_dev).output();
+                            let _ = Command::new("losetup").args(["-d", loop_dev]).output();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mnt_dir = linux_mount_dir(&abs);
+    if mnt_dir.exists() {
+        if crate::platform::is_elevated() {
+            let _ = Command::new("umount").arg(&mnt_dir).output();
+        } else {
+            let _ = Command::new("fusermount").args(["-u"]).arg(&mnt_dir).output();
+        }
+        let _ = fs::remove_dir(&mnt_dir);
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn unmount_iso(_image_path: &Path) -> Result<()> {
+    Ok(())
+}
+
+/// Opens a mounted drive letter, mount path, or folder in the native file manager.
 pub fn open_in_explorer(target: &str) {
+    #[cfg(windows)]
     let _ = Command::new("explorer.exe").arg(target).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg(target).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = Command::new("xdg-open").arg(target).spawn();
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let _ = target;
 }
 
 #[cfg(test)]

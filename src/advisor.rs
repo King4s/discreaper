@@ -71,10 +71,18 @@ pub fn build_advice(
         label: "Pick & rescue damaged files".into(),
         cli_hint: format!("discreaper rescue {drive} {img_q} --retries 15 --stop-after-stale 3"),
     };
+    let fm_name = crate::platform::file_manager_name();
+    let mount_hint = if cfg!(windows) {
+        format!("Mount-DiskImage -ImagePath {img_q}")
+    } else if cfg!(target_os = "macos") {
+        format!("hdiutil attach -readonly {img_q}")
+    } else {
+        format!("udisksctl loop-setup -r -f {img_q}")
+    };
     let act_mount = SuggestedAction {
         kind: ActionKind::MountExplorer,
-        label: "Mount & open in Explorer".into(),
-        cli_hint: format!("Mount-DiskImage -ImagePath {img_q}"),
+        label: format!("Mount & open in {fm_name}"),
+        cli_hint: mount_hint,
     };
     let act_hammer = SuggestedAction {
         kind: ActionKind::RunFullHammer,
@@ -106,7 +114,7 @@ pub fn build_advice(
         (
             AdviceTone::Ok,
             "100% recovered! All sectors are intact.".into(),
-            "The entire disc was read cleanly. Extract photos/videos/encrypted files or browse the ISO in Explorer.".into(),
+            format!("The entire disc was read cleanly. Extract photos/videos/encrypted files or browse the ISO in {fm_name}."),
             vec![act_extract, act_mount, act_html, act_eject],
         )
     } else if remaining == 0 && !has_files {
@@ -133,7 +141,7 @@ pub fn build_advice(
                 format!(
                     "Fast dump complete - {damaged_important} important files affected by scratches."
                 ),
-                "Damaged areas were skipped. Open [Files & Rescue] (or mount in Explorer), select only the files you care about, and run surgical Hammer on those sectors.".into(),
+                format!("Damaged areas were skipped. Open [Files & Rescue] (or mount in {fm_name}), select only the files you care about, and run surgical Hammer on those sectors."),
                 vec![act_rescue, act_mount, act_hammer, act_extract],
             )
         } else {

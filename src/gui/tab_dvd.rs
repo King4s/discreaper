@@ -10,7 +10,7 @@ use crate::dvd_convert::{
 };
 use crate::gui::theme::{retro_frame, retro_progress_bar, Palette};
 use crate::report::open_in_explorer;
-use crate::sys_win::play_retro_beep;
+use crate::platform::{ffmpeg_install_hint, play_retro_beep};
 use crate::timestamp::FileTimestamp;
 
 pub struct DvdTabState {
@@ -108,7 +108,7 @@ pub fn render_dvd_tab(
                     let short: String = info.chars().take(36).collect();
                     ui.colored_label(p.good, format!("ffmpeg ✓ ({short})"));
                 } else {
-                    ui.colored_label(p.err, "⚠ ffmpeg missing (winget install Gyan.FFmpeg)");
+                    ui.colored_label(p.err, format!("⚠ ffmpeg missing ({})", ffmpeg_install_hint()));
                 }
             });
         });

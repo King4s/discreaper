@@ -1,10 +1,13 @@
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::ffi::c_void;
-use std::ops::{Deref, DerefMut};
-use std::path::Path;
 use std::ptr;
 
-use crate::scsi::{DataDirection, ScsiError, ScsiOutcome, ScsiTransport, SenseData};
+use crate::scsi::buffer::AlignedBuffer;
+use crate::scsi::{DataDirection, ScsiError, ScsiOutcome, ScsiTransport};
+#[cfg(windows)]
+use crate::scsi::SenseData;
+use discreaper_verified::{is_valid_cdb_len, clamp_timeout_secs, SENSE_BUF_CAP};
 
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{
@@ -14,17 +17,19 @@ use windows_sys::Win32::Foundation::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, GetDriveTypeW, GetLogicalDrives, MoveFileExW, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, OPEN_EXISTING,
+    CreateFileW, GetDriveTypeW, GetLogicalDrives, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const IOCTL_SCSI_PASS_THROUGH_DIRECT: u32 = 0x0004_D014;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const SCSI_IOCTL_DATA_OUT: u8 = 0;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const SCSI_IOCTL_DATA_IN: u8 = 1;
 pub const SCSI_IOCTL_DATA_UNSPECIFIED: u8 = 2;
-pub const SENSE_BUF_LEN: usize = 64;
+pub const SENSE_BUF_LEN: usize = SENSE_BUF_CAP as usize;
 
 /// Exact Rust mirror of Win32 `SCSI_PASS_THROUGH_DIRECT` (`ntddscsi.h`).
 #[repr(C)]
@@ -75,73 +80,8 @@ impl Default for ScsiPassThroughDirectWithBuffer {
     }
 }
 
-/// 4096-byte page-aligned heap buffer so USB-to-SATA bridges never reject SPTI DMA.
-pub struct AlignedBuffer {
-    ptr: *mut u8,
-    len: usize,
-    layout: Layout,
-}
-
-unsafe impl Send for AlignedBuffer {}
-unsafe impl Sync for AlignedBuffer {}
-
-impl AlignedBuffer {
-    const ALIGN: usize = 4096;
-
-    pub fn new(len: usize) -> Self {
-        let alloc_len = len.max(1);
-        let layout = Layout::from_size_align(alloc_len, Self::ALIGN).expect("valid aligned layout");
-        let ptr = unsafe { alloc_zeroed(layout) };
-        if ptr.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
-        Self { ptr, len, layout }
-    }
-
-    pub fn ensure_len(&mut self, len: usize) {
-        if len > self.layout.size() {
-            *self = Self::new(len);
-        } else {
-            self.len = len;
-            self.as_mut_slice().fill(0);
-        }
-    }
-
-    pub fn as_slice(&self) -> &[u8] {
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
-    }
-
-    pub fn as_mut_slice(&mut self) -> &mut [u8] {
-        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
-    }
-
-    pub fn as_mut_ptr(&mut self) -> *mut c_void {
-        self.ptr as *mut c_void
-    }
-}
-
-impl Deref for AlignedBuffer {
-    type Target = [u8];
-    fn deref(&self) -> &Self::Target {
-        self.as_slice()
-    }
-}
-
-impl DerefMut for AlignedBuffer {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.as_mut_slice()
-    }
-}
-
-impl Drop for AlignedBuffer {
-    fn drop(&mut self) {
-        unsafe {
-            dealloc(self.ptr, self.layout);
-        }
-    }
-}
-
-/// Real Windows SPTI pass-through transport over `\\.\X:`.
+/// Windows SPTI pass-through transport over `\\.\X:`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct SptiTransport {
     device_path: String,
     #[cfg(windows)]
@@ -214,6 +154,7 @@ impl SptiTransport {
     }
 
     #[cfg(not(windows))]
+    #[allow(dead_code)]
     pub fn open(device_path: &str) -> Result<Self, ScsiError> {
         Err(ScsiError::Transport {
             code: 0,
@@ -248,7 +189,7 @@ impl ScsiTransport for SptiTransport {
         data: &mut [u8],
         timeout_secs: u32,
     ) -> Result<ScsiOutcome, ScsiError> {
-        if cdb.is_empty() || cdb.len() > 16 {
+        if !is_valid_cdb_len(cdb.len() as u32) {
             return Err(ScsiError::InvalidArgument(format!(
                 "Invalid CDB length {}",
                 cdb.len()
@@ -258,7 +199,7 @@ impl ScsiTransport for SptiTransport {
         let mut req = ScsiPassThroughDirectWithBuffer::default();
         req.sptd.cdb_length = cdb.len() as u8;
         req.sptd.cdb[..cdb.len()].copy_from_slice(cdb);
-        req.sptd.time_out_value = timeout_secs.max(1);
+        req.sptd.time_out_value = clamp_timeout_secs(timeout_secs);
 
         let transfer_len = data.len();
         req.sptd.data_transfer_length = transfer_len as u32;
@@ -328,6 +269,7 @@ impl ScsiTransport for SptiTransport {
         _data: &mut [u8],
         _timeout_secs: u32,
     ) -> Result<ScsiOutcome, ScsiError> {
+        let _ = (is_valid_cdb_len(0), clamp_timeout_secs(0));
         Err(ScsiError::Transport {
             code: 0,
             message: "SPTI requires Windows".into(),
@@ -359,7 +301,7 @@ impl ScsiTransport for SptiTransport {
 
 /// Enumerates optical drive roots (e.g. `E:`) via `GetLogicalDrives` + `GetDriveTypeW`.
 #[cfg(windows)]
-pub fn enumerate_optical_drives() -> Vec<String> {
+pub fn enumerate_windows_optical_drives() -> Vec<String> {
     const DRIVE_CDROM: u32 = 5;
     let mask = unsafe { GetLogicalDrives() };
     let mut drives = Vec::new();
@@ -374,35 +316,6 @@ pub fn enumerate_optical_drives() -> Vec<String> {
         }
     }
     drives
-}
-
-#[cfg(not(windows))]
-pub fn enumerate_optical_drives() -> Vec<String> {
-    Vec::new()
-}
-
-/// Crash-safe atomic file replacement using `MoveFileExW` on Windows.
-#[cfg(windows)]
-pub fn atomic_replace_file(tmp: &Path, dst: &Path) -> std::io::Result<()> {
-    let tmp_w = to_wide_null(&tmp.to_string_lossy());
-    let dst_w = to_wide_null(&dst.to_string_lossy());
-    let ok = unsafe {
-        MoveFileExW(
-            tmp_w.as_ptr(),
-            dst_w.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if ok == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(windows))]
-pub fn atomic_replace_file(tmp: &Path, dst: &Path) -> std::io::Result<()> {
-    std::fs::rename(tmp, dst)
 }
 
 #[cfg(test)]
@@ -453,15 +366,5 @@ mod tests {
             wrapped.sptd.sense_info_offset as usize,
             std::mem::offset_of!(ScsiPassThroughDirectWithBuffer, sense_buf)
         );
-    }
-
-    #[test]
-    fn aligned_buffer_is_4096_aligned() {
-        let mut buf = AlignedBuffer::new(2352);
-        assert_eq!((buf.as_mut_ptr() as usize) % 4096, 0);
-        assert_eq!(buf.len(), 2352);
-        buf.ensure_len(16 * 2646);
-        assert_eq!(buf.len(), 16 * 2646);
-        assert_eq!((buf.as_mut_ptr() as usize) % 4096, 0);
     }
 }

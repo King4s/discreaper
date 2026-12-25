@@ -961,13 +961,19 @@ dependencies = [
  "anyhow",
  "clap",
  "crossterm",
+ "discreaper-verified",
  "eframe",
+ "libc",
  "ratatui",
  "rfd",
  "sha2",
  "thiserror 2.0.21",
  "windows-sys 0.59.0",
 ]
+
+[[package]]
+name = "discreaper-verified"
+version = "0.6.0"
 
 [[package]]
 name = "dispatch"

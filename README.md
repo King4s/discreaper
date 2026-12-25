@@ -1,6 +1,6 @@
-# DiscReaper v0.6 — RAW SCSI Optical Recovery Lab
+# DiscReaper v0.6 — Cross-Platform RAW SCSI Optical Recovery Lab
 
-Hardcore Windows raw SCSI/SPTI direct-read CD/DVD recovery tool written in Rust — built to rescue old, scratched, or degrading optical media where standard Windows copying gives up. Includes a **Dark / Retro Hardware-Lab GUI**, live terminal TUI, Forensic File Carver, Multi-Drive Merge, DVD-Video → Cloud MP4 converter, and automatic Google Photos / iCloud date preservation.
+Hardcore cross-platform raw SCSI direct-read CD/DVD recovery tool written in Rust — built to rescue old, scratched, or degrading optical media where standard OS copying gives up. Supports **Windows** (SPTI), **Linux** (`SG_IO`), and **macOS** (IOKit `SCSITaskDeviceInterface`). Includes a **Dark / Retro Hardware-Lab GUI**, live terminal TUI, Forensic File Carver, Multi-Drive Merge, DVD-Video → Cloud MP4 converter, and automatic Google Photos / iCloud date preservation.
 
 ## Download
 
@@ -15,7 +15,12 @@ Extract and right-click **`discreaper.exe` → Run as Administrator** (required 
 ## Features
 
 ### Raw Hardware Recovery Engine
-- **Direct Windows SPTI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`)**: Bypasses Windows filesystem caching and retry limits, using a 4096-byte page-aligned DMA buffer for reliable USB-to-SATA bridge operation.
+- **Cross-platform raw SCSI pass-through**:
+  - **Windows:** Direct SPTI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`).
+  - **Linux:** Native `SG_IO` ioctl pass-through over `/dev/sr*` / `/dev/sg*` (non-blocking open, automatic `RO` fallback).
+  - **macOS:** Native IOKit `SCSITaskDeviceInterface` / `MMCDeviceInterface` over `IOSCSIMultimediaCommandsDevice` (with automatic `diskutil unmountDisk force` when a volume is busy).
+  - Uses a 4096-byte page-aligned DMA buffer for reliable USB-to-SATA bridge operation.
+  - Pure CDB length, timeout clamping, residual byte math, Unix errno classification, and `SG_IO`/IOKit outcome classification kernels are **formally verified in Fang** (`fang/scsi_transport_core.fg` → `crates/discreaper-verified`).
 - **Universal CD & DVD support**:
   - `data` (`2048 B`): Data CD, DVD, Blu-ray (`READ(12)` with automatic `FUA` and `READ(10)` fallback).
   - `raw` (`2352 B`): Raw `READ CD (0xBE)` with automatic `.cue` sheet generation.
@@ -61,11 +66,28 @@ Run `discreaper.exe` with no arguments (or `discreaper.exe gui`). Includes 4 the
 
 ## Requirements & Build
 
-- Windows (x64 or x86) — **Run as Administrator** for raw SCSI/SPTI access.
-- Optional: `ffmpeg` on PATH for `to-mp4` and video date stamping (`winget install Gyan.FFmpeg`).
+- **Windows (x64 or x86):** Run as **Administrator** for raw SCSI/SPTI access. Optional: `winget install Gyan.FFmpeg`.
+- **Linux (x64 / arm64):** Add your user to the `optical` or `cdrom` group (e.g. `sudo usermod -aG optical $USER` and re-login) or run with `sudo` for raw `SG_IO` access. For ISO mounting install `udisks2` (`udisksctl`) or `fuseiso`. Optional: `ffmpeg` (`sudo pacman -S ffmpeg` / `sudo apt install ffmpeg`).
+- **macOS (Apple Silicon / Intel):** Raw IOKit MMC access works natively via `SCSITaskDeviceInterface`; DiscReaper automatically unmounts mounted volumes via `diskutil unmountDisk force` when requesting exclusive access. Optional: `brew install ffmpeg`.
 
-```powershell
-cargo build --release
+```bash
+cargo test --workspace
+cargo build --release --workspace
+```
+
+### Linux / macOS CLI Examples
+
+```bash
+# List optical drives
+./target/release/discreaper list
+
+# Linux (typical drive path: /dev/sr0)
+./target/release/discreaper probe /dev/sr0 --list-files
+./target/release/discreaper dump /dev/sr0 -o vacation.iso --fast --outer-first --mount-after
+
+# macOS (typical selector: optical0 or /dev/rdisk2)
+./target/release/discreaper probe optical0 --list-files
+./target/release/discreaper dump /dev/rdisk2 -o vacation.iso --fast --mount-after
 ```
 
 ## CLI Examples
@@ -118,10 +140,14 @@ cargo build --release
 .\target\release\discreaper.exe batch E: --out-dir D:\Archive --fast
 ```
 
-## Testing
+## Testing & Verification
 
-```powershell
-cargo test
+```bash
+fang check fang/scsi_transport_core.fg
+fang cert fang/scsi_transport_core.fg -o fang/scsi_transport_core.cert.json
+fang cert --verify fang/scsi_transport_core.cert.json
+fang test fang/scsi_transport_core.fg
+cargo test --workspace
 ```
 
 ## License
