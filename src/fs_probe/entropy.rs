@@ -57,67 +57,25 @@ pub fn shannon_entropy(data: &[u8]) -> f64 {
     ent
 }
 
-/// Checks a 2048-byte sector for known encryption/archive magic headers or suspiciously high entropy.
+/// Checks a 2048-byte sector for known encryption/archive magic headers (via the formally
+/// verified Fang kernel `fang/crypto_magic.fg`) or suspiciously high entropy.
 pub fn inspect_sector_magic_and_entropy(sector: &[u8]) -> Option<CryptoHint> {
-    if sector.len() < 16 {
-        return None;
+    match discreaper_verified::crypto_magic::classify_sector_magic(sector) {
+        1 => Some(CryptoHint::EncryptedZip),
+        2 => Some(CryptoHint::EncryptedRar),
+        3 => Some(CryptoHint::SevenZip),
+        4 => Some(CryptoHint::OpenPgp),
+        5 => Some(CryptoHint::AxCrypt),
+        6 => Some(CryptoHint::KeePass),
+        7 => Some(CryptoHint::Luks),
+        8 => Some(CryptoHint::BitLocker),
+        9 => Some(CryptoHint::OpenSslSalted),
+        10 => None,
+        _ => {
+            let ent = shannon_entropy(sector);
+            (ent >= HIGH_ENTROPY_THRESHOLD).then_some(CryptoHint::HighEntropy(ent))
+        }
     }
-
-    // Encrypted ZIP (PK\x03\x04 with General Purpose Bit Flag bit 0 set)
-    if &sector[0..4] == b"PK\x03\x04" {
-        return ((sector[6] & 0x01) != 0).then_some(CryptoHint::EncryptedZip);
-    }
-    // RAR4 / RAR5
-    if sector.len() >= 6 && &sector[0..6] == b"Rar!\x1A\x07" {
-        return Some(CryptoHint::EncryptedRar);
-    }
-    // 7-Zip
-    if sector[0..6] == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C] {
-        return Some(CryptoHint::SevenZip);
-    }
-    // OpenPGP ASCII-armored
-    if sector.starts_with(b"-----BEGIN PGP") {
-        return Some(CryptoHint::OpenPgp);
-    }
-    // AxCrypt v1/v2
-    if sector[0..8] == [0xC0, 0xB9, 0x07, 0x2E, 0x4F, 0x93, 0xF1, 0x46] {
-        return Some(CryptoHint::AxCrypt);
-    }
-    // KeePass KDB/KDBX
-    if sector[0..4] == [0x03, 0xD9, 0xA2, 0x9A] {
-        return Some(CryptoHint::KeePass);
-    }
-    // LUKS
-    if &sector[0..6] == b"LUKS\xBA\xBE" {
-        return Some(CryptoHint::Luks);
-    }
-    // BitLocker
-    if sector.len() >= 11 && &sector[3..11] == b"-FVE-FS-" {
-        return Some(CryptoHint::BitLocker);
-    }
-    // OpenSSL `Salted__`
-    if &sector[0..8] == b"Salted__" {
-        return Some(CryptoHint::OpenSslSalted);
-    }
-
-    // Ignore well-known unencrypted media/executable headers before running entropy test
-    let is_known_plain = sector.starts_with(b"MZ")
-        || sector.starts_with(b"\x7FELF")
-        || sector.starts_with(b"%PDF")
-        || sector.starts_with(&[0xFF, 0xD8, 0xFF])
-        || sector.starts_with(&[0x89, 0x50, 0x4E, 0x47])
-        || sector.starts_with(b"RIFF")
-        || &sector[4..8] == b"ftyp"
-        || sector.starts_with(b"ID3")
-        || sector.starts_with(b"OggS")
-        || sector.starts_with(b"fLaC")
-        || sector.starts_with(b"\x1F\x8B");
-    if is_known_plain {
-        return None;
-    }
-
-    let ent = shannon_entropy(sector);
-    (ent >= HIGH_ENTROPY_THRESHOLD).then_some(CryptoHint::HighEntropy(ent))
 }
 
 /// Samples up to the 8 largest non-media files (`>= 4 KiB`) directly over SCSI/image

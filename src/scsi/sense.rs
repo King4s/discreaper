@@ -29,91 +29,36 @@ pub enum SenseClass {
 }
 
 impl SenseData {
-    /// Parses a raw SCSI sense buffer. Returns `None` if empty or unrecognized.
+    /// Parses a raw SCSI sense buffer via the formally verified Fang kernel (`fang/scsi_sense.fg`).
+    /// Returns `None` if empty or unrecognized.
     pub fn parse(buf: &[u8]) -> Option<Self> {
-        let first = *buf.first()?;
-        let response_code = first & 0x7F;
-        match response_code {
-            // Fixed format sense data (current 0x70 / deferred 0x71)
-            0x70 | 0x71 => {
-                if buf.len() < 14 {
-                    return None;
-                }
-                let valid = (first & 0x80) != 0;
-                let info = if valid {
-                    Some(u32::from_be_bytes([buf[3], buf[4], buf[5], buf[6]]))
-                } else {
-                    None
-                };
-                let key = buf[2] & 0x0F;
-                let asc = buf[12];
-                let ascq = buf[13];
-                Some(Self {
-                    response_code,
-                    key,
-                    asc,
-                    ascq,
-                    info,
-                })
-            }
-            // Descriptor format sense data (current 0x72 / deferred 0x73)
-            0x72 | 0x73 => {
-                if buf.len() < 4 {
-                    return None;
-                }
-                let key = buf[1] & 0x0F;
-                let asc = buf[2];
-                let ascq = buf[3];
-                let mut info = None;
-                let add_len = buf.get(7).copied().unwrap_or(0) as usize;
-                let desc_end = buf.len().min(8 + add_len);
-                let mut idx = 8;
-                while idx + 2 <= desc_end {
-                    let dtype = buf[idx];
-                    let dlen = buf[idx + 1] as usize;
-                    if idx + 2 + dlen > desc_end {
-                        break;
-                    }
-                    // Information descriptor (0x00, dlen=0x0A): 8-byte big-endian info at +4..+12
-                    if dtype == 0x00 && dlen >= 10 {
-                        let start = idx + 8;
-                        info = Some(u32::from_be_bytes([
-                            buf[start],
-                            buf[start + 1],
-                            buf[start + 2],
-                            buf[start + 3],
-                        ]));
-                    }
-                    idx += 2 + dlen;
-                }
-                Some(Self {
-                    response_code,
-                    key,
-                    asc,
-                    ascq,
-                    info,
-                })
-            }
-            _ => None,
+        let p = discreaper_verified::scsi_sense::parse_scsi_sense(buf);
+        if !p.valid {
+            return None;
         }
+        Some(Self {
+            response_code: p.response_code,
+            key: p.key,
+            asc: p.asc,
+            ascq: p.ascq,
+            info: p.has_info.then_some(p.info),
+        })
     }
 
     pub fn classify(&self) -> SenseClass {
-        match (self.key, self.asc, self.ascq) {
-            (0x00, 0x00, 0x00) => SenseClass::NoError,
-            (0x01, _, _) => SenseClass::RecoveredError,
-            (0x02, 0x04, 0x01) | (0x02, 0x04, 0x07) | (0x02, 0x04, 0x08) => {
-                SenseClass::NotReadyBecomingReady
-            }
-            (0x02, 0x3A, _) => SenseClass::NoMedium,
-            (0x03, _, _) => SenseClass::MediumError,
-            (0x04, _, _) => SenseClass::HardwareError,
-            (0x05, 0x6F, 0x03) | (0x05, 0x6F, 0x04) => SenseClass::CssProtected,
-            (0x05, 0x21, 0x00) => SenseClass::LbaOutOfRange,
-            (0x05, 0x24, 0x00) => SenseClass::IllegalField,
-            (0x05, 0x20, 0x00) => SenseClass::IllegalCommand,
-            (0x06, _, _) => SenseClass::UnitAttention,
-            (0x0B, _, _) => SenseClass::AbortedCommand,
+        match discreaper_verified::scsi_sense::classify_sense_code(self.key, self.asc, self.ascq) {
+            0 => SenseClass::NoError,
+            1 => SenseClass::RecoveredError,
+            2 => SenseClass::MediumError,
+            3 => SenseClass::CssProtected,
+            4 => SenseClass::LbaOutOfRange,
+            5 => SenseClass::IllegalField,
+            6 => SenseClass::IllegalCommand,
+            7 => SenseClass::NotReadyBecomingReady,
+            8 => SenseClass::NoMedium,
+            9 => SenseClass::UnitAttention,
+            10 => SenseClass::HardwareError,
+            11 => SenseClass::AbortedCommand,
             _ => SenseClass::Other,
         }
     }

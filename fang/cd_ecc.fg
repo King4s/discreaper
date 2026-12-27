@@ -1,0 +1,234 @@
+// Formally verified CD-ROM ECMA-130 Mode-1 EDC CRC-32, sector layout & MSF kernels.
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn mode1_edc_step(crc: u32, b: u8) -> u32
+    ensures { (crc != 0 || b != 0) || result == 0 }
+{
+    let mut c: u32 = crc ^ (b as u32);
+    let mut j: usize = 0;
+    while j < 8
+        invariant { j <= 8 && ((crc != 0 || b != 0) || c == 0) }
+        decreases { 8 - j }
+    {
+        if (c & 1) != 0 {
+            c = (c >> 1) ^ 0xD8018001;
+        } else {
+            c = c >> 1;
+        }
+        j = j + 1;
+    }
+    c
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn compute_mode1_edc(data: &[u8]) -> u32
+    requires { data.len() <= 65536 }
+    ensures { data.len() > 0 || result == 0 }
+{
+    let mut crc: u32 = 0;
+    let mut i: usize = 0;
+    while i < data.len()
+        invariant { i <= data.len() && data.len() <= 65536 && (i > 0 || crc == 0) }
+        decreases { data.len() - i }
+    {
+        crc = mode1_edc_step(crc, data[i]);
+        i = i + 1;
+    }
+    crc
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn compute_mode1_edc_prefix(data: &[u8], len: usize) -> u32
+    requires { len <= data.len() && len <= 65536 }
+    ensures { len > 0 || result == 0 }
+{
+    let mut crc: u32 = 0;
+    let mut i: usize = 0;
+    while i < len
+        invariant { i <= len && len <= data.len() && len <= 65536 && (i > 0 || crc == 0) }
+        decreases { len - i }
+    {
+        crc = mode1_edc_step(crc, data[i]);
+        i = i + 1;
+    }
+    crc
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn has_cd_sync_header(raw: &[u8]) -> bool
+    ensures { !result || raw.len() >= 12 }
+{
+    if raw.len() < 12 {
+        return false;
+    }
+    if raw[0] != 0x00 || raw[11] != 0x00 {
+        return false;
+    }
+    let mut i: usize = 1;
+    while i < 11
+        invariant { i >= 1 && i <= 11 && raw.len() >= 12 }
+        decreases { 11 - i }
+    {
+        if raw[i] != 0xFF {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn verify_mode1_edc(raw_2352: &[u8]) -> bool
+    ensures { !result || (raw_2352.len() >= 2352 && raw_2352[15] == 1) }
+{
+    if raw_2352.len() < 2352 {
+        return false;
+    }
+    if !has_cd_sync_header(raw_2352) {
+        return false;
+    }
+    if raw_2352[15] != 0x01 {
+        return false;
+    }
+    let expected: u32 = compute_mode1_edc_prefix(raw_2352, 2064);
+    let stored: u32 = (raw_2352[2064] as u32)
+        | ((raw_2352[2065] as u32) << 8)
+        | ((raw_2352[2066] as u32) << 16)
+        | ((raw_2352[2067] as u32) << 24);
+    expected == stored
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn cd_user_data_offset(raw_2352: &[u8]) -> i64
+    ensures { result == -1 || result == 16 || result == 24 }
+{
+    if raw_2352.len() < 2352 {
+        return -1;
+    }
+    if !has_cd_sync_header(raw_2352) {
+        return -1;
+    }
+    let mode: u8 = raw_2352[15];
+    if mode == 1 {
+        16
+    } else if mode == 2 {
+        let submode: u8 = raw_2352[18];
+        if (submode & 0x20) != 0 {
+            -1
+        } else {
+            24
+        }
+    } else {
+        -1
+    }
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn lba_to_msf_min(lba: u32) -> u32
+    ensures { result <= lba / 4500 }
+{
+    (lba / 75) / 60
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn lba_to_msf_sec(lba: u32) -> u32
+    ensures { result < 60 }
+{
+    (lba / 75) % 60
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn lba_to_msf_frame(lba: u32) -> u32
+    ensures { result < 75 }
+{
+    lba % 75
+}
+
+#[test]
+fn test_msf_conversion() {
+    assert_eq!(lba_to_msf_min(4575), 1);
+    assert_eq!(lba_to_msf_sec(4575), 1);
+    assert_eq!(lba_to_msf_frame(4575), 0);
+    assert_eq!(lba_to_msf_min(0), 0);
+    assert_eq!(lba_to_msf_sec(0), 0);
+    assert_eq!(lba_to_msf_frame(0), 0);
+}
+
+#[prop_test]
+fn prop_msf_reconstructs_lba(lba: u32)
+    requires { lba < 500000 }
+{
+    let m: u32 = lba_to_msf_min(lba);
+    let s: u32 = lba_to_msf_sec(lba);
+    let f: u32 = lba_to_msf_frame(lba);
+    assert!(s < 60);
+    assert!(f < 75);
+    assert_eq!(m * 4500 + s * 75 + f, lba);
+}
+
+#[test]
+fn test_mode1_edc_and_offsets() {
+    let mut raw: [u8; 2352] = [0; 2352];
+    let mut i: usize = 1;
+    while i < 11
+        invariant { i >= 1 && i <= 11 }
+        decreases { 11 - i }
+    {
+        raw[i] = 0xFF;
+        i = i + 1;
+    }
+    raw[15] = 0x01;
+    raw[16] = 0xA5;
+    raw[500] = 0x5A;
+    assert_eq!(cd_user_data_offset(&raw), 16);
+
+    let edc: u32 = compute_mode1_edc_prefix(&raw, 2064);
+    raw[2064] = (edc & 0xFF) as u8;
+    raw[2065] = ((edc >> 8) & 0xFF) as u8;
+    raw[2066] = ((edc >> 16) & 0xFF) as u8;
+    raw[2067] = ((edc >> 24) & 0xFF) as u8;
+    assert!(verify_mode1_edc(&raw));
+
+    // Flip 1 bit -> EDC fails
+    raw[500] = raw[500] ^ 0x01;
+    assert!(!verify_mode1_edc(&raw));
+
+    // Mode 2 Form 1 vs Form 2
+    raw[15] = 0x02;
+    raw[18] = 0x00;
+    assert_eq!(cd_user_data_offset(&raw), 24);
+    raw[18] = 0x20;
+    assert_eq!(cd_user_data_offset(&raw), -1);
+
+    // Broken sync
+    raw[0] = 0xFF;
+    assert_eq!(cd_user_data_offset(&raw), -1);
+    assert!(!verify_mode1_edc(&raw));
+}

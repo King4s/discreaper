@@ -400,13 +400,13 @@ pub fn probe_disc<T: ScsiTransport>(
     })
 }
 
-/// Converts an LBA offset to CD MSF (`MM:SS:FF`, 75 frames/sec).
+/// Converts an LBA offset to CD MSF (`MM:SS:FF`, 75 frames/sec) via the verified Fang kernel.
 pub fn lba_to_msf(lba: u32) -> (u32, u32, u32) {
-    let frames = lba % 75;
-    let total_secs = lba / 75;
-    let secs = total_secs % 60;
-    let mins = total_secs / 60;
-    (mins, secs, frames)
+    (
+        discreaper_verified::cd_ecc::lba_to_msf_min(lba),
+        discreaper_verified::cd_ecc::lba_to_msf_sec(lba),
+        discreaper_verified::cd_ecc::lba_to_msf_frame(lba),
+    )
 }
 
 /// Generates a standard `.cue` sheet for a raw 2352-byte CD image.
@@ -433,28 +433,11 @@ pub fn generate_cue_sheet(bin_filename: &str, disc: &DiscInfo) -> String {
 }
 
 /// Extracts 2048-byte user data payload from a raw 2352-byte CD sector.
-/// Supports Mode 1 (offset 16) and Mode 2 Form 1 (offset 24).
+/// Offset validation uses the formally verified Fang kernel (`fang/cd_ecc.fg`).
 pub fn extract_cd_user_data_2048(raw_2352: &[u8]) -> Option<&[u8]> {
-    const SYNC: [u8; 12] = [
-        0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
-    ];
-    if raw_2352.len() < RAW_CD_SECTOR_SIZE || raw_2352[..12] != SYNC {
-        return None;
-    }
-    let mode = raw_2352[15];
-    match mode {
-        // Mode 1: 12 sync + 4 header + 2048 data + 4 EDC + 8 zero + 276 ECC
-        0x01 => Some(&raw_2352[16..16 + 2048]),
-        // Mode 2: 12 sync + 4 header + 8 subheader + 2048 data (Form 1)
-        0x02 => {
-            let submode = raw_2352[18];
-            let is_form2 = (submode & 0x20) != 0;
-            if is_form2 {
-                None
-            } else {
-                Some(&raw_2352[24..24 + 2048])
-            }
-        }
+    match discreaper_verified::cd_ecc::cd_user_data_offset(raw_2352) {
+        16 => Some(&raw_2352[16..16 + 2048]),
+        24 => Some(&raw_2352[24..24 + 2048]),
         _ => None,
     }
 }

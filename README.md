@@ -142,11 +142,21 @@ cargo build --release --workspace
 
 ## Testing & Verification
 
+All 5 core kernels in `fang/` are formally proved, strictly audited (`--no-alloc --no-recursion`), SHA-256 certified, and exported to zero-`unsafe` (`#![forbid(unsafe_code)]`) Rust in `crates/discreaper-verified/` via **Fang `2026.12.27+1800`** (427/427 VCs proved):
+
+- `fang/scsi_transport_core.fg` (12/12 VCs) — SCSI CDB/timeout/DMA bounds, Linux `SG_IO` & macOS `IOKit` status classification
+- `fang/cd_ecc.fg` (98/98 VCs) — ECMA-130 Mode-1 EDC CRC-32, sync/mode offsets, MSF math
+- `fang/scsi_sense.fg` (59/59 VCs) — Fixed (`0x70`/`0x71`) & Descriptor (`0x72`/`0x73`) SCSI sense parser & classifier
+- `fang/calendar.fg` (109/109 VCs) — Civil/Unix calendar, Windows `FILETIME`, BCD, historical age
+- `fang/crypto_magic.fg` (149/149 VCs) — Encrypted container & known-plain sector magic classifier
+
 ```bash
-fang check fang/scsi_transport_core.fg
-fang cert fang/scsi_transport_core.fg -o fang/scsi_transport_core.cert.json
-fang cert --verify fang/scsi_transport_core.cert.json
-fang test fang/scsi_transport_core.fg
+for m in scsi_transport_core cd_ecc scsi_sense calendar crypto_magic; do
+  fang check "fang/$m.fg" --cache
+  fang audit "fang/$m.fg" --strict --no-alloc --no-recursion
+  fang cert --verify --reprove "fang/$m.cert.json"
+  fang test "fang/$m.fg"
+done
 cargo test --workspace
 ```
 

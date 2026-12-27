@@ -4,3 +4,4 @@
 *.cue
 *.map
 *.map.tmp
+.fang-cache/

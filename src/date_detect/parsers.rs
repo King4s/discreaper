@@ -304,13 +304,8 @@ fn parse_moov_for_mvhd(moov: &[u8]) -> Option<DetectedDate> {
 }
 
 fn bcd_byte(b: u8) -> Option<u8> {
-    let hi = b >> 4;
-    let lo = b & 0x0F;
-    if hi <= 9 && lo <= 9 {
-        Some(hi * 10 + lo)
-    } else {
-        None
-    }
+    let v = discreaper_verified::calendar::bcd_decode(b);
+    (v >= 0).then_some(v as u8)
 }
 
 /// Scans MPEG-2/VOB/MTS bytes for Sony/Panasonic/Canon/JVC camcorder `MDPM` user data packets.
@@ -529,6 +524,7 @@ pub fn is_historical_mtime(ts: FileTimestamp) -> bool {
     let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return false;
     };
-    let now_secs = now.as_secs() as i64;
-    ts.to_unix_secs() + MIN_HISTORICAL_AGE_SECS < now_secs
+    let now_secs = (now.as_secs() as i64).clamp(0, 10_000_000_000);
+    let ts_secs = ts.to_unix_secs().clamp(-10_000_000_000, 10_000_000_000);
+    discreaper_verified::calendar::is_historical_age(ts_secs, now_secs, MIN_HISTORICAL_AGE_SECS)
 }

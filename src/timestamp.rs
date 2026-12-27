@@ -22,12 +22,14 @@ pub struct FileTimestamp {
 
 impl FileTimestamp {
     pub fn is_valid(self) -> bool {
-        (1970..=2100).contains(&self.year)
-            && (1..=12).contains(&self.month)
-            && (1..=31).contains(&self.day)
-            && self.hour <= 23
-            && self.minute <= 59
-            && self.second <= 59
+        discreaper_verified::calendar::is_valid_calendar(
+            self.year,
+            self.month,
+            self.day,
+            self.hour,
+            self.minute,
+            self.second,
+        )
     }
 
     /// Parses `"YYYY-MM-DD"`, `"YYYY-MM-DD HH:MM"`, `"YYYY-MM-DD HH:MM:SS"`, or ISO-8601 `"YYYY-MM-DDTHH:MM:SS"`.
@@ -85,8 +87,19 @@ impl FileTimestamp {
         )
     }
 
-    /// Converts local timestamp + offset to Unix seconds (UTC).
+    /// Converts local timestamp + offset to Unix seconds (UTC) via verified Fang kernel.
     pub fn to_unix_secs(self) -> i64 {
+        if self.is_valid() && (-840..=840).contains(&self.tz_offset_mins) {
+            return discreaper_verified::calendar::to_unix_secs(
+                self.year,
+                self.month,
+                self.day,
+                self.hour,
+                self.minute,
+                self.second,
+                self.tz_offset_mins,
+            );
+        }
         let days = days_from_civil(self.year as i64, self.month as u32, self.day as u32);
         let local_secs = days * 86_400
             + (self.hour as i64) * 3_600
@@ -129,31 +142,18 @@ impl FileTimestamp {
     }
 }
 
-/// Howard Hinnant's exact civil-to-days algorithm (days since 1970-01-01).
+/// Howard Hinnant's exact civil-to-days algorithm (days since 1970-01-01) via verified Fang kernel.
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = year - if month <= 2 { 1 } else { 0 };
-    let era = y.div_euclid(400);
-    let yoe = (y - era * 400) as u64;
-    let m = month as u64;
-    let d = day as u64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + (doe as i64) - 719_468
+    let y_clamped = year.clamp(1970, 2100);
+    let m_clamped = month.clamp(1, 12);
+    let d_clamped = day.clamp(1, 31);
+    discreaper_verified::calendar::days_from_civil(y_clamped, m_clamped, d_clamped)
 }
 
-/// Inverse civil-from-days algorithm (UTC).
+/// Inverse civil-from-days algorithm (UTC) via verified Fang kernel.
 fn civil_from_days(z: i64) -> (i64, u8, u8) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    (year, m as u8, d as u8)
+    let d = discreaper_verified::calendar::civil_from_days(z.clamp(0, 50_000));
+    (d.year, d.month, d.day)
 }
 
 /// Sets both Windows `CreationTime` and `LastWriteTime` on `path`.
@@ -166,8 +166,8 @@ pub fn set_file_timestamps(path: &Path, ts: FileTimestamp) -> std::io::Result<()
         OPEN_EXISTING,
     };
 
-    let unix = ts.to_unix_secs();
-    let ticks = (unix.saturating_add(11_644_473_600)).max(0) as u64 * 10_000_000;
+    let unix = ts.to_unix_secs().clamp(-11_644_473_600, 4_200_000_000);
+    let ticks = discreaper_verified::calendar::unix_to_filetime_ticks(unix);
     let ft = FILETIME {
         dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
         dwHighDateTime: (ticks >> 32) as u32,

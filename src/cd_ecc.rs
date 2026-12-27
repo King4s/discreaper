@@ -1,54 +1,24 @@
-use std::sync::OnceLock;
+use discreaper_verified::cd_ecc as fang_ecc;
 
-/// Yellow Book / ECMA-130 CD-ROM Mode-1 EDC CRC-32 polynomial (reflected): `0xD801_8001`.
-const EDC_POLY_REFLECTED: u32 = 0xD801_8001;
-
-fn edc_table() -> &'static [u32; 256] {
-    static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut table = [0u32; 256];
-        for (i, slot) in table.iter_mut().enumerate() {
-            let mut crc = i as u32;
-            for _ in 0..8 {
-                if (crc & 1) != 0 {
-                    crc = (crc >> 1) ^ EDC_POLY_REFLECTED;
-                } else {
-                    crc >>= 1;
-                }
-            }
-            *slot = crc;
-        }
-        table
-    })
-}
-
-/// Computes the ECMA-130 CD-ROM Mode-1 Error Detection Code (CRC-32) over `data`.
+/// Computes the ECMA-130 CD-ROM Mode-1 Error Detection Code (CRC-32) over `data`
+/// via the formally verified Fang kernel (`fang/cd_ecc.fg`).
+#[cfg(test)]
 pub fn compute_mode1_edc(data: &[u8]) -> u32 {
-    let table = edc_table();
-    let mut crc = 0u32;
-    for &b in data {
-        let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
-        crc = (crc >> 8) ^ table[idx];
+    if data.len() <= 65_536 {
+        fang_ecc::compute_mode1_edc(data)
+    } else {
+        let mut crc = 0u32;
+        for &b in data {
+            crc = fang_ecc::mode1_edc_step(crc, b);
+        }
+        crc
     }
-    crc
 }
 
-/// Verifies a raw 2352-byte CD Mode-1 sector by checking sync header, mode byte, and EDC CRC-32.
+/// Verifies a raw 2352-byte CD Mode-1 sector by checking sync header, mode byte, and EDC CRC-32
+/// via the formally verified Fang kernel (`fang/cd_ecc.fg`).
 pub fn verify_mode1_edc(raw_2352: &[u8]) -> bool {
-    const SYNC: [u8; 12] = [
-        0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
-    ];
-    if raw_2352.len() < 2352 || raw_2352[..12] != SYNC || raw_2352[15] != 0x01 {
-        return false;
-    }
-    let expected = compute_mode1_edc(&raw_2352[..2064]);
-    let stored = u32::from_le_bytes([
-        raw_2352[2064],
-        raw_2352[2065],
-        raw_2352[2066],
-        raw_2352[2067],
-    ]);
-    expected == stored
+    fang_ecc::verify_mode1_edc(raw_2352)
 }
 
 #[cfg(test)]

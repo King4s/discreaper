@@ -1,0 +1,178 @@
+// Formally verified sector encryption, archive & known-plain media header classifier.
+// Return codes:
+//   0  = Unknown (caller should run Shannon entropy check)
+//   1  = EncryptedZip
+//   2  = EncryptedRar
+//   3  = SevenZip
+//   4  = OpenPgp
+//   5  = AxCrypt
+//   6  = KeePass
+//   7  = Luks
+//   8  = BitLocker
+//   9  = OpenSslSalted
+//   10 = KnownPlain (skip entropy test / short sector)
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn classify_sector_magic(sector: &[u8]) -> u8
+    ensures { result <= 10 }
+{
+    if sector.len() < 16 {
+        return 10;
+    }
+
+    // Encrypted ZIP (PK\x03\x04 with bit 0 of GP bit flag set) vs unencrypted ZIP
+    if sector[0] == 0x50 && sector[1] == 0x4B && sector[2] == 0x03 && sector[3] == 0x04 {
+        if (sector[6] & 0x01) != 0 {
+            return 1;
+        }
+        return 10;
+    }
+    // RAR4 / RAR5 ("Rar!\x1A\x07")
+    if sector[0] == 0x52 && sector[1] == 0x61 && sector[2] == 0x72
+        && sector[3] == 0x21 && sector[4] == 0x1A && sector[5] == 0x07
+    {
+        return 2;
+    }
+    // 7-Zip
+    if sector[0] == 0x37 && sector[1] == 0x7A && sector[2] == 0xBC
+        && sector[3] == 0xAF && sector[4] == 0x27 && sector[5] == 0x1C
+    {
+        return 3;
+    }
+    // OpenPGP ASCII-armored ("-----BEGIN PGP")
+    if sector[0] == 0x2D && sector[1] == 0x2D && sector[2] == 0x2D && sector[3] == 0x2D
+        && sector[4] == 0x2D && sector[5] == 0x42 && sector[6] == 0x45 && sector[7] == 0x47
+        && sector[8] == 0x49 && sector[9] == 0x4E && sector[10] == 0x20 && sector[11] == 0x50
+        && sector[12] == 0x47 && sector[13] == 0x50
+    {
+        return 4;
+    }
+    // AxCrypt v1/v2
+    if sector[0] == 0xC0 && sector[1] == 0xB9 && sector[2] == 0x07 && sector[3] == 0x2E
+        && sector[4] == 0x4F && sector[5] == 0x93 && sector[6] == 0xF1 && sector[7] == 0x46
+    {
+        return 5;
+    }
+    // KeePass KDB/KDBX
+    if sector[0] == 0x03 && sector[1] == 0xD9 && sector[2] == 0xA2 && sector[3] == 0x9A {
+        return 6;
+    }
+    // LUKS ("LUKS\xBA\xBE")
+    if sector[0] == 0x4C && sector[1] == 0x55 && sector[2] == 0x4B
+        && sector[3] == 0x53 && sector[4] == 0xBA && sector[5] == 0xBE
+    {
+        return 7;
+    }
+    // BitLocker ("-FVE-FS-" at offset 3..11)
+    if sector[3] == 0x2D && sector[4] == 0x46 && sector[5] == 0x56 && sector[6] == 0x45
+        && sector[7] == 0x2D && sector[8] == 0x46 && sector[9] == 0x53 && sector[10] == 0x2D
+    {
+        return 8;
+    }
+    // OpenSSL ("Salted__")
+    if sector[0] == 0x53 && sector[1] == 0x61 && sector[2] == 0x6C && sector[3] == 0x74
+        && sector[4] == 0x65 && sector[5] == 0x64 && sector[6] == 0x5F && sector[7] == 0x5F
+    {
+        return 9;
+    }
+
+    // Known unencrypted executable / document / media / archive headers
+    // MZ
+    if sector[0] == 0x4D && sector[1] == 0x5A {
+        return 10;
+    }
+    // ELF
+    if sector[0] == 0x7F && sector[1] == 0x45 && sector[2] == 0x4C && sector[3] == 0x46 {
+        return 10;
+    }
+    // %PDF
+    if sector[0] == 0x25 && sector[1] == 0x50 && sector[2] == 0x44 && sector[3] == 0x46 {
+        return 10;
+    }
+    // JPEG
+    if sector[0] == 0xFF && sector[1] == 0xD8 && sector[2] == 0xFF {
+        return 10;
+    }
+    // PNG
+    if sector[0] == 0x89 && sector[1] == 0x50 && sector[2] == 0x4E && sector[3] == 0x47 {
+        return 10;
+    }
+    // RIFF
+    if sector[0] == 0x52 && sector[1] == 0x49 && sector[2] == 0x46 && sector[3] == 0x46 {
+        return 10;
+    }
+    // MP4/MOV ftyp at offset 4..8
+    if sector[4] == 0x66 && sector[5] == 0x74 && sector[6] == 0x79 && sector[7] == 0x70 {
+        return 10;
+    }
+    // ID3
+    if sector[0] == 0x49 && sector[1] == 0x44 && sector[2] == 0x33 {
+        return 10;
+    }
+    // OggS
+    if sector[0] == 0x4F && sector[1] == 0x67 && sector[2] == 0x67 && sector[3] == 0x53 {
+        return 10;
+    }
+    // fLaC
+    if sector[0] == 0x66 && sector[1] == 0x4C && sector[2] == 0x61 && sector[3] == 0x43 {
+        return 10;
+    }
+    // gzip (1F 8B)
+    if sector[0] == 0x1F && sector[1] == 0x8B {
+        return 10;
+    }
+
+    0
+}
+
+#[test]
+fn test_crypto_magic_classification() {
+    let mut buf: [u8; 32] = [0; 32];
+    assert_eq!(classify_sector_magic(&buf), 0);
+
+    // Short buffer returns KnownPlain (10)
+    let short_buf: [u8; 8] = [0; 8];
+    assert_eq!(classify_sector_magic(&short_buf), 10);
+
+    // Encrypted vs unencrypted ZIP
+    buf[0] = 0x50;
+    buf[1] = 0x4B;
+    buf[2] = 0x03;
+    buf[3] = 0x04;
+    buf[6] = 0x01;
+    assert_eq!(classify_sector_magic(&buf), 1);
+    buf[6] = 0x00;
+    assert_eq!(classify_sector_magic(&buf), 10);
+
+    // LUKS
+    let mut luks: [u8; 16] = [0; 16];
+    luks[0] = 0x4C;
+    luks[1] = 0x55;
+    luks[2] = 0x4B;
+    luks[3] = 0x53;
+    luks[4] = 0xBA;
+    luks[5] = 0xBE;
+    assert_eq!(classify_sector_magic(&luks), 7);
+
+    // OpenSSL Salted__
+    let mut ssl: [u8; 16] = [0; 16];
+    ssl[0] = 0x53;
+    ssl[1] = 0x61;
+    ssl[2] = 0x6C;
+    ssl[3] = 0x74;
+    ssl[4] = 0x65;
+    ssl[5] = 0x64;
+    ssl[6] = 0x5F;
+    ssl[7] = 0x5F;
+    assert_eq!(classify_sector_magic(&ssl), 9);
+
+    // JPEG known plain
+    let mut jpg: [u8; 16] = [0; 16];
+    jpg[0] = 0xFF;
+    jpg[1] = 0xD8;
+    jpg[2] = 0xFF;
+    assert_eq!(classify_sector_magic(&jpg), 10);
+}

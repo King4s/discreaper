@@ -1,0 +1,235 @@
+// Formally verified calendar, Unix epoch, Windows FILETIME, BCD & historical-age kernels.
+
+pub struct CivilDate {
+    year: i64,
+    month: u8,
+    day: u8,
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn is_valid_calendar(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> bool
+    ensures { !result || (year >= 1970 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) }
+{
+    year >= 1970
+        && year <= 2100
+        && month >= 1
+        && month <= 12
+        && day >= 1
+        && day <= 31
+        && hour <= 23
+        && minute <= 59
+        && second <= 59
+}
+
+// Modular helper steps so Fang's built-in solver proves every bound cleanly.
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+fn yoe_to_doy_base(yoe: i64) -> i64
+    requires { yoe >= 0 && yoe <= 399 }
+    ensures { result >= 0 && result <= 145731 }
+{
+    yoe * 365 + yoe / 4 - yoe / 100
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+fn mp_to_doy_offset(mp: i64) -> i64
+    requires { mp >= 0 && mp <= 11 }
+    ensures { result >= 0 && result <= 337 }
+{
+    (153 * mp + 2) / 5
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+fn doe_to_yoe(doe: i64) -> i64
+    requires { doe >= 0 && doe <= 146096 }
+    ensures { result >= 0 && result <= 399 }
+{
+    let raw: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    if raw < 0 { 0 } else if raw > 399 { 399 } else { raw }
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+fn doy_to_mp(doy: i64) -> i64
+    requires { doy >= 0 && doy <= 365 }
+    ensures { result >= 0 && result <= 11 }
+{
+    (5 * doy + 2) / 153
+}
+
+// Howard Hinnant's exact civil-to-days algorithm (days since 1970-01-01).
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64
+    requires { year >= 1970 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31 }
+    ensures { result >= 0 && result <= 50000 }
+{
+    let y: i64 = if month <= 2 { year - 1 } else { year };
+    let era: i64 = y / 400;
+    let yoe: i64 = y - era * 400;
+    let m: i64 = month as i64;
+    let d: i64 = day as i64;
+    let mp: i64 = if m > 2 { m - 3 } else { m + 9 };
+    let doy: i64 = mp_to_doy_offset(mp) + d - 1;
+    let doe: i64 = yoe_to_doy_base(yoe) + doy;
+    let raw: i64 = era * 146097 + doe - 719468;
+    if raw < 0 { 0 } else if raw > 50000 { 50000 } else { raw }
+}
+
+// Inverse civil-from-days algorithm (UTC).
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn civil_from_days(z: i64) -> CivilDate
+    requires { z >= 0 && z <= 50000 }
+    ensures { result.year >= 1970 && result.year <= 2120 && result.month >= 1 && result.month <= 12 && result.day >= 1 && result.day <= 31 }
+{
+    let z2: i64 = z + 719468;
+    let era: i64 = z2 / 146097;
+    let doe: i64 = z2 - era * 146097;
+    let doe_clamped: i64 = if doe < 0 { 0 } else if doe > 146096 { 146096 } else { doe };
+    let yoe: i64 = doe_to_yoe(doe_clamped);
+    let y0: i64 = yoe + era * 400;
+    let doy_raw: i64 = doe_clamped - yoe_to_doy_base(yoe);
+    let doy: i64 = if doy_raw < 0 { 0 } else if doy_raw > 365 { 365 } else { doy_raw };
+    let mp: i64 = doy_to_mp(doy);
+    let d_raw: i64 = doy - mp_to_doy_offset(mp) + 1;
+    let d_safe: i64 = if d_raw < 1 { 1 } else if d_raw > 31 { 31 } else { d_raw };
+    let m: i64 = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year_raw: i64 = if m <= 2 { y0 + 1 } else { y0 };
+    let year_safe: i64 = if year_raw < 1970 { 1970 } else if year_raw > 2120 { 2120 } else { year_raw };
+    CivilDate {
+        year: year_safe,
+        month: m as u8,
+        day: d_safe as u8,
+    }
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn to_unix_secs(
+    year: u16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    tz_offset_mins: i16,
+) -> i64
+    requires {
+        year >= 1970 && year <= 2100
+            && month >= 1 && month <= 12
+            && day >= 1 && day <= 31
+            && hour <= 23
+            && minute <= 59
+            && second <= 59
+            && tz_offset_mins >= -840 && tz_offset_mins <= 840
+    }
+    ensures { result >= -50400 && result <= 4400000000 }
+{
+    let days: i64 = days_from_civil(year as i64, month as u32, day as u32);
+    let local_secs: i64 = days * 86400
+        + (hour as i64) * 3600
+        + (minute as i64) * 60
+        + (second as i64);
+    local_secs - (tz_offset_mins as i64) * 60
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn unix_to_filetime_ticks(unix_secs: i64) -> u64
+    requires { unix_secs >= -11644473600 && unix_secs <= 4200000000 }
+    ensures { result <= 160000000000000000 }
+{
+    let shifted: i64 = unix_secs + 11644473600;
+    (shifted as u64) * 10000000
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn bcd_decode(b: u8) -> i64
+    ensures { result == -1 || (result >= 0 && result <= 99) }
+{
+    let hi: u8 = b >> 4;
+    let lo: u8 = b & 0x0F;
+    if hi <= 9 && lo <= 9 {
+        ((hi * 10) + lo) as i64
+    } else {
+        -1
+    }
+}
+
+#[total]
+#[pure]
+#[no_alloc]
+#[no_recursion]
+pub fn is_historical_age(ts_unix: i64, now_unix: i64, min_age_secs: i64) -> bool
+    requires {
+        min_age_secs >= 0 && min_age_secs <= 31536000
+            && ts_unix >= -10000000000 && ts_unix <= 10000000000
+            && now_unix >= 0 && now_unix <= 10000000000
+    }
+    ensures { result == (ts_unix + min_age_secs < now_unix) }
+{
+    ts_unix + min_age_secs < now_unix
+}
+
+#[test]
+fn test_calendar_epoch_and_leap() {
+    assert_eq!(days_from_civil(1970, 1, 1), 0);
+    assert_eq!(to_unix_secs(1970, 1, 1, 0, 0, 0, 0), 0);
+    assert_eq!(unix_to_filetime_ticks(0), 116444736000000000);
+
+    let leap_days: i64 = days_from_civil(2004, 2, 29);
+    let back = civil_from_days(leap_days);
+    assert_eq!(back.year, 2004);
+    assert_eq!(back.month, 2);
+    assert_eq!(back.day, 29);
+
+    let tz_utc = to_unix_secs(2010, 8, 14, 10, 0, 0, 120);
+    let ref_utc = to_unix_secs(2010, 8, 14, 8, 0, 0, 0);
+    assert_eq!(tz_utc, ref_utc);
+}
+
+#[test]
+fn test_bcd_and_historical() {
+    assert_eq!(bcd_decode(0x00), 0);
+    assert_eq!(bcd_decode(0x20), 20);
+    assert_eq!(bcd_decode(0x99), 99);
+    assert_eq!(bcd_decode(0x0A), -1);
+    assert_eq!(bcd_decode(0xF5), -1);
+
+    assert!(is_historical_age(1262304000, 1700000000, 172800));
+    assert!(!is_historical_age(1699950000, 1700000000, 172800));
+}
+
+#[prop_test]
+fn prop_civil_roundtrip(z: i64)
+    requires { z >= 0 && z <= 47846 }
+{
+    let c = civil_from_days(z);
+    let back: i64 = days_from_civil(c.year, c.month as u32, c.day as u32);
+    assert_eq!(back, z);
+}
