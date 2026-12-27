@@ -1,0 +1,146 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libdbus-1-dev
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Package Windows release assets
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $pkg = "dist/discreaper-$tag-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Copy-Item target/release/discreaper.exe "$pkg/discreaper.exe"
+          Copy-Item README.md "$pkg/README.md"
+          Copy-Item LICENSE "$pkg/LICENSE"
+          Compress-Archive -Path "$pkg/*" -DestinationPath "dist/discreaper-$tag-windows-x86_64.zip" -Force
+          Copy-Item target/release/discreaper.exe "dist/discreaper-$tag-windows-x86_64.exe"
+          Remove-Item -Recurse -Force $pkg
+
+      - name: Package Linux release assets
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name }}"
+          mkdir -p "dist/discreaper-${TAG}-linux-x86_64"
+          cp target/release/discreaper README.md LICENSE "dist/discreaper-${TAG}-linux-x86_64/"
+          tar -C dist -czf "dist/discreaper-${TAG}-linux-x86_64.tar.gz" "discreaper-${TAG}-linux-x86_64"
+          rm -rf "dist/discreaper-${TAG}-linux-x86_64"
+
+      - name: Package macOS release assets
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name }}"
+          ARCH="$(uname -m)"
+          PKG="discreaper-${TAG}-macos-${ARCH}"
+          mkdir -p "dist/${PKG}"
+          cp target/release/discreaper README.md LICENSE "dist/${PKG}/"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          rm -rf "dist/${PKG}"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums and release notes
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name }}"
+          cd release-assets
+          sha256sum discreaper-* | sort > SHA256SUMS.txt
+          CHECKSUMS="$(cat SHA256SUMS.txt)"
+          cd ..
+          cat > release_notes.md <<EOF
+          ## DiscReaper ${TAG} — Cross-Platform RAW SCSI Optical Recovery Lab
+
+          Prebuilt binaries for **Windows x64**, **Linux x64**, and **macOS** — now with native cross-platform raw SCSI pass-through and **5 formally verified Fang \`2026.12.27+1800\` kernels**.
+
+          ### Downloads & Quick Start
+          - **Windows x64:** \`discreaper-${TAG}-windows-x86_64.zip\` (portable archive) or standalone \`discreaper-${TAG}-windows-x86_64.exe\`. Right-click \`discreaper.exe\` → **Run as Administrator**.
+          - **Linux x64:** \`discreaper-${TAG}-linux-x86_64.tar.gz\`. Extract and run with access to \`/dev/sr*\` / \`/dev/sg*\` (\`sudo\` or \`cdrom\` group).
+          - **macOS:** \`discreaper-${TAG}-macos-arm64.tar.gz\`. Extract and run (uses native IOKit \`SCSITaskDeviceInterface\`).
+          - *Optional:* Install \`ffmpeg\` (\`winget install Gyan.FFmpeg\` / \`apt install ffmpeg\` / \`brew install ffmpeg\`) for DVD-Video → Cloud MP4/MKV conversion and video \`creation_time\` date stamping.
+
+          ### What's New in ${TAG}
+          - **Cross-Platform Raw SCSI Support:**
+            - Windows SPTI (\`IOCTL_SCSI_PASS_THROUGH_DIRECT\`)
+            - Linux \`SG_IO\` pass-through over \`/dev/sr*\` / \`/dev/sg*\`
+            - macOS IOKit \`SCSITaskDeviceInterface\` / \`MMCDeviceInterface\` (auto-unmounts busy volumes)
+          - **5 Formally Verified Fang \`2026.12.27+1800\` Kernels (427/427 VCs proved):**
+            - Exported to \`#![forbid(unsafe_code)]\` safe Rust in \`crates/discreaper-verified/\`, strict-audited (\`--strict --no-alloc --no-recursion\`), and SHA-256 certified in \`fang/*.cert.json\`:
+              - \`scsi_transport_core.fg\` (12/12 VCs) — CDB/timeout/DMA bounds, Linux \`SG_IO\` & macOS IOKit outcome classification
+              - \`cd_ecc.fg\` (98/98 VCs) — ECMA-130 Mode-1 EDC CRC-32, sync/mode offsets, MSF math
+              - \`scsi_sense.fg\` (59/59 VCs) — Fixed (\`0x70\`/\`0x71\`) & Descriptor (\`0x72\`/\`0x73\`) SCSI sense parser & classifier
+              - \`calendar.fg\` (109/109 VCs) — Civil/Unix calendar, Windows \`FILETIME\`, BCD, historical age
+              - \`crypto_magic.fg\` (149/149 VCs) — Encrypted container & known-plain sector magic classifier
+          - **Automatic Forensic Date Detection:** Hunts historical dates across ISO 9660, UDF PVD/FSD, EXIF, PNG \`tIME\`, AVI \`IDIT\`, MP4/MOV \`mvhd\`, camcorder \`MDPM\`, DVD \`NAV/RDI\` & \`IFO\`, filenames, \`ffprobe\`, and sibling ISOs.
+
+          ### SHA-256 Checksums
+          \`\`\`text
+          ${CHECKSUMS}
+          \`\`\`
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          gh release create "${TAG}" release-assets/* \
+            --repo "${{ github.repository }}" \
+            --title "DiscReaper ${TAG} — Cross-Platform RAW SCSI Recovery Lab" \
+            --notes-file release_notes.md

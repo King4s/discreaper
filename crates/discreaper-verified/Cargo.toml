@@ -1,6 +1,6 @@
 [package]
 name = "discreaper-verified"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "MIT"
 description = "Formally verified Fang kernels for discreaper (SCSI transport, CD Mode-1 EDC/MSF, SCSI sense, calendar/FILETIME, crypto magic)"

@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "discreaper"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Cross-platform raw SCSI direct-read CD/DVD recovery lab (Windows SPTI, Linux SG_IO, macOS IOKit) with GUI, live TUI, and ddrescue mapfiles"
 

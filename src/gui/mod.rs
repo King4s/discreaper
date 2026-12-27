@@ -456,7 +456,7 @@ impl eframe::App for DiscReaperApp {
             ui.horizontal(|ui| {
                 ui.colored_label(
                     p.accent,
-                    egui::RichText::new("■ DISCREAPER v0.6 // RAW SCSI LAB").strong().size(15.0),
+                    egui::RichText::new("■ DISCREAPER v0.7 // RAW SCSI LAB").strong().size(15.0),
                 );
                 ui.separator();
                 ui.label("DRIVE:");

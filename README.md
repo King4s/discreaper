@@ -1,16 +1,18 @@
-# DiscReaper v0.6 — Cross-Platform RAW SCSI Optical Recovery Lab
+# DiscReaper v0.7 — Cross-Platform RAW SCSI Optical Recovery Lab
 
 Hardcore cross-platform raw SCSI direct-read CD/DVD recovery tool written in Rust — built to rescue old, scratched, or degrading optical media where standard OS copying gives up. Supports **Windows** (SPTI), **Linux** (`SG_IO`), and **macOS** (IOKit `SCSITaskDeviceInterface`). Includes a **Dark / Retro Hardware-Lab GUI**, live terminal TUI, Forensic File Carver, Multi-Drive Merge, DVD-Video → Cloud MP4 converter, and automatic Google Photos / iCloud date preservation.
 
 ## Download
 
-Grab the latest ready-to-run Windows x64 build from **[GitHub Releases](https://github.com/King4s/discreaper/releases/latest)**:
+Grab the latest ready-to-run builds from **[GitHub Releases](https://github.com/King4s/discreaper/releases/latest)**:
 
-- **Portable archive:** `discreaper-v0.6.0-windows-x86_64.zip` (`discreaper.exe`, `README.md`, `LICENSE`)
-- **Standalone binary:** `discreaper-v0.6.0-windows-x86_64.exe`
+- **Windows x64 (portable):** `discreaper-v0.7.0-windows-x86_64.zip` (`discreaper.exe`, `README.md`, `LICENSE`)
+- **Windows x64 (standalone):** `discreaper-v0.7.0-windows-x86_64.exe`
+- **Linux x64:** `discreaper-v0.7.0-linux-x86_64.tar.gz` (`discreaper`, `README.md`, `LICENSE`)
+- **macOS Apple Silicon:** `discreaper-v0.7.0-macos-arm64.tar.gz` (`discreaper`, `README.md`, `LICENSE`)
 - **Checksums:** `SHA256SUMS.txt`
 
-Extract and right-click **`discreaper.exe` → Run as Administrator** (required by Windows for raw SCSI/SPTI drive access). Optional: install `ffmpeg` via `winget install Gyan.FFmpeg` for DVD → MP4 conversion and video `creation_time` date stamping.
+On Windows, extract and right-click **`discreaper.exe` → Run as Administrator** (required for raw SCSI/SPTI drive access). On Linux/macOS, extract and run with sufficient device permissions (`sudo` or `cdrom`/`disk` group on Linux). Optional: install `ffmpeg` (`winget install Gyan.FFmpeg` / `apt install ffmpeg` / `brew install ffmpeg`) for DVD → MP4 conversion and video `creation_time` date stamping.
 
 ## Features
 
